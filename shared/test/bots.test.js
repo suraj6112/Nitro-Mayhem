@@ -5,6 +5,7 @@ import { BotBrain } from '../src/bots/BotBrain.js';
 import { MatchSession } from '../src/match/MatchSession.js';
 import { NEON_CIRCUIT } from '../src/config/arenas/neonCircuit.js';
 import { ABILITY_IDS } from '../src/config/abilities.js';
+import { createInput } from '../src/vehicle/input.js';
 
 /** Runs a whole headless match where the player slot is also a bot. */
 async function playMatch(difficulty, seed) {
@@ -145,6 +146,35 @@ describe('bot battle (headless, full three minutes)', () => {
     expect(kills).toBeLessThanOrEqual(deaths);
     expect(r.filter((x) => x.isBot)).toHaveLength(7);
   });
+});
+
+describe('match director', () => {
+  /** A human who never touches the controls, sampled once a second for the first 30 s of play. */
+  async function idlePlayer(difficulty, seed) {
+    const s = await MatchSession.create({ difficulty, seed });
+    const idle = createInput();
+    const samples = [];
+    for (let i = 0; i < 60 * 33; i++) {
+      s.step(idle);
+      if (!s.match.playing || i % 60) continue;
+      const me = s.player;
+      const nearest = Math.min(...s.sim.vehicles.filter((v) => v !== me && v.alive)
+        .map((v) => Math.hypot(v.currPos.x - me.currPos.x, v.currPos.z - me.currPos.z)));
+      samples.push({ nearest, hunters: s.brains.filter((b) => b.focus === me).length, alive: me.alive });
+    }
+    s.dispose();
+    return samples;
+  }
+
+  it('sends bots after a player who waits at spawn, more on harder settings', async () => {
+    for (const [difficulty, pressure] of [['easy', 1], ['normal', 2], ['hard', 3]]) {
+      const samples = await idlePlayer(difficulty, 7);
+      // Within a few seconds of GO the director has the right number of bots on the player.
+      expect(Math.max(...samples.slice(0, 5).map((x) => x.hunters))).toBe(pressure);
+      // And they arrive: someone gets within ram range inside the first 20 s.
+      expect(Math.min(...samples.slice(0, 20).map((x) => x.nearest))).toBeLessThan(12);
+    }
+  }, 60_000);
 });
 
 describe('determinism', () => {

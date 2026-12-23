@@ -35,7 +35,7 @@ describe('bot battle match', () => {
     const events = stepFor(s, MATCH_MODES.botBattle.countdown - 0.1, full);
     expect(Math.hypot(s.player.currPos.x - start.x, s.player.currPos.z - start.z)).toBeLessThan(0.3);
     expect(ofType(events, 'ability')).toHaveLength(0);
-    expect(ofType(events, 'countdown').map((e) => e.value)).toEqual([2, 1]);
+    expect(ofType(events, 'countdown').map((e) => e.value)).toEqual([3, 2, 1]);
     const more = stepFor(s, 0.2, full);
     expect(ofType(more, 'matchStart')).toHaveLength(1);
     expect(s.match.state).toBe('playing');

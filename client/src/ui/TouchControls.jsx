@@ -15,7 +15,7 @@ function capture(e) {
   }
 }
 
-function HoldButton({ className, label, sub, onChange }) {
+function HoldButton({ className, label, sub, onChange, style, children }) {
   const [down, setDown] = useState(false);
   const set = (v) => {
     setDown(v);
@@ -25,6 +25,7 @@ function HoldButton({ className, label, sub, onChange }) {
     <button
       type="button"
       className={`touch-btn ${className} ${down ? 'down' : ''}`}
+      style={style}
       onPointerDown={(e) => {
         e.preventDefault();
         capture(e);
@@ -35,9 +36,26 @@ function HoldButton({ className, label, sub, onChange }) {
       onLostPointerCapture={() => set(false)}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {children}
       <span className="touch-label">{label}</span>
       {sub && <span className="touch-sub">{sub}</span>}
     </button>
+  );
+}
+
+/** Nitro: the ring around the button is the tank. */
+function NitroButton({ touch }) {
+  const nitro = useGameStore((s) => s.hud.nitro);
+  const active = useGameStore((s) => s.hud.nitroActive);
+  return (
+    <HoldButton
+      className={`btn-nitro ${active ? 'active' : ''} ${nitro < 0.05 ? 'empty' : ''}`}
+      label="NITRO"
+      style={{ '--fill': nitro.toFixed(3) }}
+      onChange={(v) => { touch.nitro = v; }}
+    >
+      <i className="nitro-ring" aria-hidden="true" />
+    </HoldButton>
   );
 }
 
@@ -96,7 +114,16 @@ function AbilityButton({ input }) {
   const slots = useGameStore((s) => s.hud.slots);
   const energy = useGameStore((s) => s.hud.energy);
   const alive = useGameStore((s) => s.hud.alive);
+  const denied = useGameStore((s) => s.abilityDenied);
   const [down, setDown] = useState(false);
+  const [shake, setShake] = useState(false);
+  // Not enough energy, or cooling down: a short shake, like the keyboard ability bar.
+  useEffect(() => {
+    if (!denied) return undefined;
+    setShake(true);
+    const t = setTimeout(() => setShake(false), 320);
+    return () => clearTimeout(t);
+  }, [denied]);
   const selected = slots.find((s) => s.selected);
   const shown = !!selected && alive;
   // A finger still on the button when it disappears must not leave the ability held.
@@ -117,7 +144,7 @@ function AbilityButton({ input }) {
   return (
     <button
       type="button"
-      className={`touch-btn btn-ability ${down ? 'down' : ''} ${!cooling && !short ? 'ready' : ''} ${short ? 'short' : ''}`}
+      className={`touch-btn btn-ability ${down ? 'down' : ''} ${!cooling && !short ? 'ready' : ''} ${short ? 'short' : ''} ${shake ? 'denied' : ''}`}
       style={{ '--ability': selected.color, '--cd': cooling ? selected.cooldown / selected.cooldownMax : 0 }}
       aria-label={`Use ${selected.name}`}
       onPointerDown={(e) => {
@@ -132,29 +159,33 @@ function AbilityButton({ input }) {
       onLostPointerCapture={release}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <AbilityIcon id={selected.id} color={selected.color} size={40} />
+      <AbilityIcon id={selected.id} color={selected.color} />
       <span className="touch-sub">{cooling ? `${Math.ceil(selected.cooldown)}s` : `${selected.cost} EN`}</span>
     </button>
   );
 }
 
+/** Switches to the next ability in the loadout, and shows which one that is. */
 function CycleButton({ input }) {
-  const count = useGameStore((s) => s.hud.slots.length);
+  const slots = useGameStore((s) => s.hud.slots);
   const alive = useGameStore((s) => s.hud.alive);
-  if (count < 2 || !alive) return null;
+  if (slots.length < 2 || !alive) return null;
+  const at = Math.max(0, slots.findIndex((s) => s.selected));
+  const next = slots[(at + 1) % slots.length];
   return (
     <button
       type="button"
       className="touch-btn btn-cycle"
-      aria-label="Next ability"
+      style={{ '--ability': next.color }}
+      aria-label={`Switch to ${next.name}`}
       onPointerDown={(e) => {
         e.preventDefault();
         input.tap('cycle');
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <span className="touch-label">NEXT</span>
-      <span className="touch-sub">ABILITY</span>
+      <AbilityIcon id={next.id} color={next.color} />
+      <span className="touch-sub">NEXT</span>
     </button>
   );
 }
@@ -170,7 +201,7 @@ export default function TouchControls({ game }) {
     <div className={`touch-controls ${combat ? 'combat' : ''}`}>
       <SteerPad touch={touch} />
       <div className={`touch-cluster ${combat ? 'combat' : ''}`}>
-        <HoldButton className="btn-nitro" label="NITRO" onChange={(v) => { touch.nitro = v; }} />
+        <NitroButton touch={touch} />
         <HoldButton className="btn-drift" label="DRIFT" onChange={(v) => { touch.drift = v; }} />
         <HoldButton className="btn-brake" label="BRAKE" sub="REV" onChange={(v) => { touch.brake = v ? 1 : 0; }} />
         <HoldButton className="btn-gas" label="GAS" onChange={(v) => { touch.throttle = v ? 1 : 0; }} />

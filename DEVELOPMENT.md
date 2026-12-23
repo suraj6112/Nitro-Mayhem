@@ -8,7 +8,7 @@ Last updated: 2026-12-23
 | --- | --- | --- |
 | 1. Driving Prototype | Project setup, one kart, one arena, driving, drifting, camera, collisions, ramps, boost pads | **Done and tested** |
 | 2. Offline Combat | Seven bots, abilities, drift energy, health and destruction, scoring, a full three-minute match | **Done and tested** |
-| 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | Not started |
+| 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **In progress**: sound, new kart model and mobile fixes done |
 | 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | Not started |
 | 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | Not started |
 | 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | Not started |
@@ -263,13 +263,44 @@ Last updated: 2026-12-23
   - Settings.
 - The pause menu restarts the match and lists your abilities with their counters.
 
+## Phase 3: in progress
+
+Done so far (a full write-up follows when the phase is finished):
+
+- **Sound and music.** All of it is synthesised in code with the Web Audio API; there are no audio files.
+  - Engine sound follows speed and gears.
+  - Tyre squeal, impacts and all ability sounds.
+  - Two original music loops, plus victory and defeat stingers.
+  - Music volume, effects volume and mute in Settings; M mutes.
+- **New kart model.**
+  - Lofted low-poly body with sidepods, wings, suspension arms, treaded tyres on 5-spoke rims, and a robot pilot.
+  - The pilot looks into turns and drifts, leans with the body and nods on landings.
+- **Fixes from the owner's first phone and desktop test** (2026-12-23):
+  - **Phone: the controls covered the screen.**
+    - *Cause:* buttons and HUD had fixed pixel sizes. With the browser's address bar showing, a phone in landscape has about 275 CSS px of height, and the buttons took three quarters of it.
+    - *Fix:* buttons now size from the screen height and sit in an arc in the right corner. The HUD scales with the height.
+    - *What changed on touch screens:* the scoreboard shows the top three and the player. The ability bar and speedometer are gone. The NITRO button's ring shows the tank, and NEXT shows the next ability.
+  - **Phone: landscape and fullscreen only.**
+    - Play, Free Drive and Resume request fullscreen and a landscape lock.
+    - Leaving fullscreen in a match pauses it behind a "Back to fullscreen" gate.
+    - Portrait shows a "Turn your phone sideways" gate.
+    - Where fullscreen cannot work (iPhone Safari, or an embedding page that forbids it), only landscape is required.
+    - Code: `client/src/core/screenMode.js` and `client/src/ui/MobileGate.jsx`.
+  - **Desktop: "bots don't come."**
+    - Bots did spawn and fight, but in the big arena they spent the opening collecting pickups.
+    - A scripted player who drove around for 25 s never had a bot within 25 m, and nobody scored.
+    - *Fix:* a match director in `MatchSession` keeps 1, 2 or 3 bots (Easy, Normal, Hard) sent after the player. A focused bot always knows where the player is.
+    - *After the fix:* in the same browser check, bots reached the player within about 5 s, and again about 5 s after each respawn.
+
 ## Decisions and deviations from the spec
 
 - **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
 - **All art is procedural code.** There are no downloaded models, textures or fonts. This keeps the download at about 1.9 MB and avoids licensing risk.
 - **The simulation lives in `shared/`.** It has no browser dependencies, so the Phase 5 server can run the same physics authoritatively.
 - **The same game as Smash Karts in genre only.** Names, karts, characters, arenas and visual style are original.
-- **No audio yet.** The spec's audio section is planned for Phase 3, together with the other polish. Phase 2 has no sound.
+- **Audio is synthesised.** There are no recorded sound or music files: every sound and both music loops are generated in code, which keeps the download small and avoids licensing risk.
+- **Phones play fullscreen landscape.** The owner asked for it after the first phone test. The game asks for fullscreen; it does not trap a browser that refuses.
+- **A director sends bots after the player.** The spec does not ask for it. It was added because players felt alone in the arena.
 - **One kart class.** Only the Phantom exists until Phase 6, so bots differ by paint, personality and difficulty, not by vehicle.
 - **Health repairs out of combat.** After 6 s without damage a kart repairs 5 health per second. This is an addition to the spec; it keeps matches moving.
 - **Nothing counts after the final whistle.** Karts may still coast and collide, but damage, eliminations and scoring stop when the timer ends.
@@ -281,10 +312,9 @@ Follow-ups:
 - Test on real phones and on mid-range PCs. Everything so far was measured on one low-end desktop GPU and in mobile emulation.
 - Key rebinding UI. Bindings currently live in `client/src/config/controls.js`.
 - Read the game portal's current developer documentation before Phase 7 SDK work. It has not been read yet.
-- Put the project under version control. The folder is not a git repository.
 - Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
 
-Next phase: Phase 3, Visual Polish, including audio (see the Status table). It does not start until it is confirmed.
+Current phase: Phase 3, Visual Polish. Still to do: arena art, particles and animations, UI polish, then performance, tests and docs. Phase 4 does not start until it is confirmed.
 
 ## Known issues
 
@@ -295,7 +325,9 @@ Next phase: Phase 3, Visual Polish, including audio (see the Status table). It d
 2. **Short frame-rate dip at the start of a match on weak GPUs.**
    - For about 2 s the game runs at 20–30 FPS while dynamic resolution steps down to what the GPU can handle.
    - Before a fix in this phase it took about 4 s.
-3. **Mobile performance is unverified.** Layout and touch input were tested in Pixel 7 emulation running on the desktop GPU, not on a phone.
+3. **Mobile performance is unverified.**
+   - The owner has played on an Android phone; the layout problems that showed are fixed (see Phase 3).
+   - Frame rate on phones has not been measured. The automated layout and touch tests run in Pixel 7 emulation on the desktop GPU.
 4. **The development machine sometimes loses the WebGL context in tests.** The cause is not proven.
    - **Phase 1:** one run lost the context in three tests, while the machine was under heavy outside load. Windows logged 41 NVIDIA driver "Graphics Exception" events (`nvlddmkm`, event 13).
    - **Phase 2:** two back-to-back runs lost it in 5 of 40 tests. No driver event was logged this time.
@@ -305,7 +337,9 @@ Next phase: Phase 3, Visual Polish, including audio (see the Status table). It d
    - **What the game does:** each time, it paused and showed its "Restoring graphics" overlay as designed. The failing tests caught the console warnings and the paused state.
    - The test browser starts with Chrome's flag that stops it blocking WebGL after a GPU reset.
 5. **Harmless console warnings after a context restore.** Once the WebGL context has been restored, the first graphics-preset change logs about 11 "object does not belong to this context" warnings. They come from dispose listeners inside three.js and have no visual or memory effect.
-6. **No sound yet.** Audio is planned for Phase 3.
+6. **iPhone Safari cannot go fullscreen.**
+   - Safari on iPhone has no fullscreen for web pages, so the game only requires landscape there.
+   - The browser's bars stay on screen, and the touch layout scales down to fit.
 7. **Balance is untested with real players.** Abilities, damage and bots were tuned with unit tests and scripted browser input only. Real playtests are needed, especially for Easy, which should be easy for a new player.
 8. **Windows Sticky Keys.** Tapping Shift (nitro) five times opens the Windows Sticky Keys prompt. Holding Shift does not. Rebinding (pending) would let players choose another key.
 9. **Large physics download.** Rapier's compat build inlines its WebAssembly: 1.67 MB gzipped of the 1.96 MB total. The non-compat build with a separate `.wasm` file would save roughly 1 MB, but it needs a Vite WebAssembly plugin.
@@ -313,6 +347,10 @@ Next phase: Phase 3, Visual Polish, including audio (see the Status table). It d
 11. **Touch-screen laptops start on Medium.** Touch detection treats them like tablets. Players can change the preset.
 12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Damage from the cheat shows as "Test" in the kill feed. The game is offline, so this only affects the person using it. Remove it or lock it down before Phase 5 multiplayer.
 13. **Playwright browser mismatch.** Playwright 1.66 expects Chromium build 1260, which is not installed on the development machine. The tests ran on the cached build 1228 through the config's fallback. `npx playwright install chromium` fixes this.
+14. **Garbled textures after one context restore.**
+    - Seen once, in a headless test run that lost the WebGL context while a match was loading.
+    - After the restore, parts of the skyline and the kart showed garbage pixels.
+    - Not reproduced since. The "Restoring graphics" recovery itself worked.
 
 ## Test results (2026-12-23)
 

@@ -129,10 +129,12 @@ function MatchTimer({ hud }) {
   );
 }
 
-function Scoreboard({ standings }) {
+/** Full table on desktop; on touch screens only the top three and the player. */
+function Scoreboard({ standings, compact }) {
+  const rows = compact ? standings.filter((s) => s.rank <= 3 || s.id === 'player') : standings;
   return (
-    <ol className="scoreboard" aria-label="Scoreboard">
-      {standings.map((s) => (
+    <ol className={`scoreboard ${compact ? 'compact' : ''}`} aria-label="Scoreboard">
+      {rows.map((s) => (
         <li key={s.id} className={s.id === 'player' ? 'me' : ''}>
           <span className="sb-rank">{s.rank}</span>
           <i className="sb-dot" style={{ background: s.paint }} />
@@ -333,7 +335,7 @@ export default function Hud({ game }) {
           <span className="mode-name">{info.name.toUpperCase()}{combat ? ` · ${info.difficulty.toUpperCase()}` : ''}</span>
           <span className="mode-arena">NEON CIRCUIT</span>
         </div>
-        {combat && <Scoreboard standings={hud.standings} />}
+        {combat && <Scoreboard standings={hud.standings} compact={touchMode} />}
         {combat && touchMode && <KillFeed />}
       </div>
       {combat && <MatchTimer hud={hud} />}
@@ -361,12 +363,16 @@ export default function Hud({ game }) {
       )}
       <div className="hud-bottom-center">
         <DriftMeter hud={hud} />
-        {combat && hud.alive && <AbilityBar hud={hud} game={game} touchMode={touchMode} />}
+        {/* On touch screens the ability buttons carry the loadout instead. */}
+        {combat && hud.alive && !touchMode && <AbilityBar hud={hud} game={game} touchMode={touchMode} />}
       </div>
-      <div className="hud-bottom-right">
-        <Speedometer speed={hud.speed} boosting={hud.boosting} />
-        <NitroMeter nitro={hud.nitro} active={hud.nitroActive} />
-      </div>
+      {/* On touch screens the NITRO button shows the tank, and speed stays off the screen. */}
+      {!touchMode && (
+        <div className="hud-bottom-right">
+          <Speedometer speed={hud.speed} boosting={hud.boosting} />
+          <NitroMeter nitro={hud.nitro} active={hud.nitroActive} />
+        </div>
+      )}
       {showHelp && !touchMode && (
         <div className="hud-help">
           <ControlsCard compact />

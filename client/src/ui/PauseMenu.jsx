@@ -44,7 +44,7 @@ export default function PauseMenu({ game }) {
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => game.restart()}>
             {combat ? 'Restart match' : 'Restart'}
           </button>
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => game.quitToTitle()}>Quit to title</button>
+          <button type="button" className="btn btn-ghost" data-sound="back" disabled={busy} onClick={() => game.quitToTitle()}>Quit to title</button>
         </div>
         {combat && <LoadoutInfo slots={slots} />}
         <h3>Settings</h3>

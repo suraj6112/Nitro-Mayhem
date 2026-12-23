@@ -63,7 +63,7 @@ export default function ResultsScreen({ game }) {
           <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => game.playAgain()}>
             <span>{busy ? 'Loading…' : 'Play again'}</span>
           </button>
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => game.quitToTitle()}>
+          <button type="button" className="btn btn-secondary" data-sound="back" disabled={busy} onClick={() => game.quitToTitle()}>
             <span>Main menu</span>
           </button>
         </div>

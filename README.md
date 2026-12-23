@@ -88,6 +88,7 @@ Choose **Easy**, **Normal** or **Hard** under the PLAY button. The choice is sav
 
 - Difficulty sets how well bots drive, aim and use abilities.
 - Each bot also has a personality (brawler, hunter, collector, stuntman, trickster or tank) that sets what it wants to do. Bots pick their own targets and goals; they do not all chase the player.
+- A match director keeps 1 (Easy), 2 (Normal) or 3 (Hard) bots sent after the player at any time, so the player meets rivals within seconds even in a big arena. Each is sent for 14–22 s, then another bot may take over.
 
 ## Controls
 
@@ -96,16 +97,33 @@ Choose **Easy**, **Normal** or **Hard** under the PLAY button. The choice is sav
 | Accelerate / brake and reverse | W / S or ↑ / ↓ | RT / LT | GAS / BRAKE buttons |
 | Steer | A / D or ← / → | Left stick | Drag the left half of the screen |
 | Drift (hold while steering) | Space | A | DRIFT button |
-| Nitro | Shift | X or RB | NITRO button |
+| Nitro | Shift | X or RB | NITRO button (its ring shows the tank) |
 | Recover when stuck or flipped | R | Y | RECOVER button (shows when flipped) |
 | Use the selected ability | E or Enter | B | Ability button (shows the ability's icon) |
-| Next ability | Q | LB | Cycle button |
-| Pick ability slot 1, 2 or 3 | 1 / 2 / 3 | — | Tap the slot on the ability bar |
+| Next ability | Q | LB | NEXT button (shows the ability it switches to) |
+| Pick ability slot 1, 2 or 3 | 1 / 2 / 3 | — | — |
 | Pause | P or Esc | Start | Pause button, top right |
+| Mute | M | — | Settings |
 
 Drift is on **Space, not Ctrl**. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and a web page cannot block that shortcut.
 
 Keys are read by physical position (`KeyboardEvent.code`), so WASD works on any keyboard layout. A flipped kart also turns itself upright after about 1.3 seconds. The ability and cycle buttons appear on touch screens only in Bot Battle.
+
+### Phones and tablets
+
+- **Landscape and fullscreen only.**
+  - Play, Free Drive and Resume switch the browser to fullscreen and lock it to landscape, where the browser allows it (Android Chrome does).
+  - Leaving fullscreen during a match (for example with the back gesture) pauses it. A **Back to fullscreen** button continues it.
+  - Holding the device upright pauses the match and asks for a turn.
+  - Some browsers cannot make a web page fullscreen: iPhone Safari, or a page that embeds the game and forbids it. There only landscape is required.
+- **Sizing.** Touch buttons and the touch HUD scale with the screen height, so a short screen (a browser with its address bar showing) still leaves the road in view.
+- **Touch HUD.**
+  - The scoreboard shows the top three and the player.
+  - The ability bar and speedometer are hidden.
+  - The ability button shows the selected ability.
+  - The NEXT button shows the next ability.
+  - The NITRO button's ring is the tank.
+- "Phone or tablet" means a device whose main input is touch and that cannot hover (`(hover: none) and (pointer: coarse)`). Touch-screen laptops keep the desktop behaviour.
 
 ## Settings
 

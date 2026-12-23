@@ -74,7 +74,7 @@ export default function TitleScreen({ game }) {
 
       <div className="title-footer">
         <ControlsCard />
-        <div className="build-tag">Phase 2 · Offline combat</div>
+        <div className="build-tag">Phase 3 · Visual polish in progress</div>
       </div>
     </div>
   );

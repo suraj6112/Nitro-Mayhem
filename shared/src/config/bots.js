@@ -19,6 +19,8 @@ export const BOT_DIFFICULTY = Object.freeze({
     // How far ahead it aims at a moving target, as a fraction of the ideal lead.
     lead: 0,
     awareness: 40,
+    // How many bots the director keeps sent after the human player.
+    pressure: 1,
   },
   normal: {
     id: 'normal',
@@ -33,6 +35,7 @@ export const BOT_DIFFICULTY = Object.freeze({
     nitroUse: 0.7,
     lead: 0.5,
     awareness: 60,
+    pressure: 2,
   },
   hard: {
     id: 'hard',
@@ -47,6 +50,7 @@ export const BOT_DIFFICULTY = Object.freeze({
     nitroUse: 0.9,
     lead: 1,
     awareness: 90,
+    pressure: 3,
   },
 });
 

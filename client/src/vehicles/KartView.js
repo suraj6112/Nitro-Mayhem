@@ -94,6 +94,10 @@ export class KartView {
     this.time = 0;
     this.bubbleLevel = 0;
     this.hitFlash = 0;
+    this.headYaw = 0;
+    this.nod = 0;
+    this.nodVel = 0;
+    this.airTime = 0;
     this.tmp = new THREE.Vector3();
   }
 
@@ -112,7 +116,7 @@ export class KartView {
     this.ghost = on;
     this.model.meshes.forEach((m, i) => {
       m.material = on ? ghostMaterial : this.realMaterials[i];
-      m.castShadow = !on && i < 2;
+      m.castShadow = !on && this.model.shadowCasters.has(m);
     });
   }
 
@@ -180,6 +184,21 @@ export class KartView {
     const body = this.model.body;
     body.rotation.set(this.pitch, 0, -this.roll);
     body.position.y = this.hop;
+
+    // Pilot: looks into the turn (into the slide when drifting), leans with the body,
+    // rocks back under acceleration and nods on a hard landing.
+    const lookTarget = v.drifting ? -v.driftDir * 0.42 : -v.steerSmooth * 0.38;
+    this.headYaw = math.damp(this.headYaw, lookTarget, 6, dt);
+    if (grounded) {
+      if (this.airTime > 0.2) this.nodVel -= 2.6 * Math.min(1.4, this.airTime);
+      this.airTime = 0;
+    } else {
+      this.airTime += dt;
+    }
+    this.nodVel += (-90 * this.nod - 11 * this.nodVel) * dt;
+    this.nod += this.nodVel * dt;
+    const head = this.model.head;
+    head.rotation.set(this.nod + math.clamp(this.accel * 0.006, -0.14, 0.14), this.headYaw, -this.roll * 1.6);
 
     // Lights and glow
     const fx = v.fx;

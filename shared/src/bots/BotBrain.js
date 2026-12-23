@@ -64,6 +64,27 @@ export class BotBrain {
     this.progressTimer = 0;
     this.lineLateral = 0;
     this.order = null;
+    // A kart the match director sent this bot after, and until when (sim time).
+    this.focus = null;
+    this.focusUntil = 0;
+  }
+
+  /** The director's order: go after this kart until the given sim time. */
+  focusOn(kart, until) {
+    this.focus = kart;
+    this.focusUntil = until;
+    this.decisionTimer = Math.min(this.decisionTimer, 0.1);
+  }
+
+  /** The focus target, while it is still worth chasing. */
+  activeFocus() {
+    const f = this.focus;
+    if (!f) return null;
+    if (!this.vehicle.alive || !f.alive || this.sim.time >= this.focusUntil) {
+      this.focus = null;
+      return null;
+    }
+    return f;
   }
 
   yaw() {
@@ -113,6 +134,7 @@ export class BotBrain {
         this.path = null;
         this.target = null;
         this.goal = null;
+        this.focus = null;
       }
       return inp;
     }
@@ -187,18 +209,25 @@ export class BotBrain {
       return;
     }
 
+    const focus = this.activeFocus();
     let best = null;
     let bestScore = -Infinity;
     for (const e of enemies) {
       const d = planarDist(e.currPos, v.currPos);
-      if (d > diff.awareness && e !== this.target) continue;
+      // The director's focus is always known, wherever it is.
+      if (d > diff.awareness && e !== this.target && e !== focus) continue;
       // Never camp a kart that just respawned, and ignore karts that cannot be hurt.
       if (e.fx.protect > 0 || e.fx.phase > 0) continue;
-      let score = 1 - d / 100;
+      let score = 1 - Math.min(d, 100) / 100;
       score += pers.weakBias * (1 - e.health / COMBAT.health.max) * 0.6;
       if (this.lastAttacker === e.id && sim.time - this.lastAttackerTime < 5) score += 0.4;
-      const engaged = this.engagedOn(e);
-      if (engaged >= 2) score -= 0.7 * (engaged - 1);
+      if (e === focus) {
+        // A closer rival can still win the bot's attention for a moment.
+        score += 0.8;
+      } else {
+        const engaged = this.engagedOn(e);
+        if (engaged >= 2) score -= 0.7 * (engaged - 1);
+      }
       if (e === this.target) score += 0.25;
       if (Math.abs(e.currPos.y - v.currPos.y) > 2.5) score -= 0.25;
       score *= 0.5 + pers.aggression;

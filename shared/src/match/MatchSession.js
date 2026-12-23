@@ -1,7 +1,7 @@
 import { SIM_DT } from '../constants.js';
 import { DEFAULT_VEHICLE_ID } from '../config/vehicles.js';
 import { MATCH_MODES } from '../config/match.js';
-import { BOT_ROSTER, PLAYER_PAINT, DEFAULT_BOT_DIFFICULTY } from '../config/bots.js';
+import { BOT_DIFFICULTY, BOT_ROSTER, PLAYER_PAINT, DEFAULT_BOT_DIFFICULTY } from '../config/bots.js';
 import { NEON_CIRCUIT } from '../config/arenas/neonCircuit.js';
 import { seededRandom } from '../math.js';
 import { Simulation } from '../sim/Simulation.js';
@@ -11,6 +11,9 @@ import { Match } from './Match.js';
 
 const SETTLE_STEPS = 60;
 export const PLAYER_ID = 'player';
+// The director looks again this often (seconds), and sends a bot for this long.
+const DIRECTOR_PERIOD = 1.5;
+const FOCUS_TIME = [14, 22];
 
 function shuffle(list, rng) {
   const a = list.slice();
@@ -78,6 +81,37 @@ export class MatchSession {
     this.seed = seed;
     this.player = sim.vehicleById(PLAYER_ID);
     this.inputs = {};
+    this.pressure = mode.bots > 0 ? (BOT_DIFFICULTY[difficulty] ?? BOT_DIFFICULTY.normal).pressure : 0;
+    this.directorRng = seededRandom((seed ^ 0x2545f491) >>> 0);
+    this.directorTimer = 0;
+  }
+
+  /**
+   * Keeps the human in the action: in a big arena, bots left alone spend the opening
+   * collecting pickups and the player can drive for half a minute without meeting
+   * anyone. The director keeps a few bots (by difficulty) sent after the player.
+   */
+  direct() {
+    const me = this.player;
+    if (!this.pressure || this.playerBrain || !me) return;
+    this.directorTimer -= SIM_DT;
+    if (this.directorTimer > 0) return;
+    this.directorTimer = DIRECTOR_PERIOD;
+    if (this.match.state !== 'playing' || !me.alive || me.fx.protect > 0) return;
+    let sent = 0;
+    const free = [];
+    for (const b of this.brains) {
+      if (b.activeFocus() === me) sent += 1;
+      else if (b.vehicle.alive && b.state !== 'flee' && !b.order) free.push(b);
+    }
+    if (sent >= this.pressure || free.length === 0) return;
+    const p = me.currPos;
+    const dist = (b) => Math.hypot(b.vehicle.currPos.x - p.x, b.vehicle.currPos.z - p.z);
+    free.sort((a, b) => dist(a) - dist(b));
+    const rng = this.directorRng;
+    for (let i = 0; i < this.pressure - sent && i < free.length; i++) {
+      free[i].focusOn(me, this.sim.time + FOCUS_TIME[0] + rng() * (FOCUS_TIME[1] - FOCUS_TIME[0]));
+    }
   }
 
   participant(id) {
@@ -87,6 +121,7 @@ export class MatchSession {
   /** One fixed step. Bots decide from the state the last step left behind. */
   step(playerInput) {
     const inputs = this.inputs;
+    this.direct();
     for (const brain of this.brains) inputs[brain.vehicle.id] = brain.think(SIM_DT);
     if (!this.playerBrain) inputs[PLAYER_ID] = playerInput;
     this.match.beforeStep();

@@ -321,6 +321,9 @@ test('bot battle: countdown, tagged bots, abilities that hit and hurt', async ({
   // Nameplates with BOT tags float over the rivals.
   await expect.poll(() => page.locator('.nameplate:visible .bot-tag').count()).toBeGreaterThan(0);
 
+  // This test aims abilities at a bot: stop the director sending bots after the player.
+  await page.evaluate(() => window.__nitro.game.debug.calmBots());
+
   // Slot keys and cycling change the selection.
   await page.evaluate(() => window.__nitro.game.debug.give('shockwave', 1));
   await page.keyboard.press('KeyQ');

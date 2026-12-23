@@ -27,7 +27,8 @@ export class Match {
       this.stats.set(p.id, s);
       this.order.push(s);
     }
-    this.lastCount = Math.ceil(this.countdown);
+    // One above the first whole second, so the opening number is announced too.
+    this.lastCount = Math.ceil(this.countdown) + 1;
     sim.inputLocked = this.state !== 'playing';
   }
 

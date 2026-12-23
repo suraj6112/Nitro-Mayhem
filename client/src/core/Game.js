@@ -4,6 +4,7 @@ import {
   createInput, math,
 } from '@nitro/shared';
 import { ArenaView } from '../arenas/ArenaView.js';
+import { GameAudio } from '../audio/GameAudio.js';
 import { ChaseCamera } from '../camera/ChaseCamera.js';
 import { DEFAULT_KEY_BINDINGS } from '../config/controls.js';
 import { GRAPHICS_PRESETS } from '../config/graphics.js';
@@ -16,6 +17,7 @@ import { WorldLabels } from '../ui/WorldLabels.js';
 import { useGameStore } from '../ui/store.js';
 import { KartView } from '../vehicles/KartView.js';
 import { FixedLoop } from './FixedLoop.js';
+import { enterPlayMode } from './screenMode.js';
 
 const HUD_INTERVAL = 1 / 20;
 const MINIMAP_INTERVAL = 1 / 12;
@@ -64,6 +66,7 @@ export class Game {
     this.deniedTimer = 0;
     this.camDir = new THREE.Vector3();
     this.paintOf = (id) => this.views.get(id)?.participant.paint ?? '#ffffff';
+    this.audio = new GameAudio();
     // How long to wait for the browser to restore a lost WebGL context before giving up.
     this.restoreTimeoutMs = 10_000;
   }
@@ -108,8 +111,13 @@ export class Game {
     this.unsubscribe = this.store.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
     });
+    this.audio.applySettings(store.settings);
+    // Browsers allow audio only after the player interacts with the page.
+    this.onGesture = () => this.audio.unlock();
+    for (const type of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(type, this.onGesture, { capture: true, passive: true });
     this.onVisibility = () => {
       if (document.hidden && this.store.getState().screen === 'playing') this.pause();
+      this.audio.setHidden(document.hidden);
     };
     document.addEventListener('visibilitychange', this.onVisibility);
 
@@ -143,6 +151,9 @@ export class Game {
       this.effects.setPreset(GRAPHICS_PRESETS[settings.graphics]);
     }
     this.camera.shakeEnabled = settings.cameraShake;
+    if (settings.musicVolume !== prev.musicVolume || settings.sfxVolume !== prev.sfxVolume || settings.muted !== prev.muted) {
+      this.audio.applySettings(settings);
+    }
   }
 
   // --------------------------------------------------------------- sessions
@@ -207,6 +218,8 @@ export class Game {
 
   /** One click from the title (or results) straight into a Bot Battle. */
   startBotBattle(difficulty = this.store.getState().settings.botDifficulty) {
+    // Phones go fullscreen landscape here, while the tap that started the match still counts.
+    enterPlayMode();
     return this.runPending(async () => {
       await this.loadSession('botBattle', difficulty);
       this.enterPlay();
@@ -214,6 +227,7 @@ export class Game {
   }
 
   startFreeDrive() {
+    enterPlayMode();
     if (this.session?.mode.id === 'freeDrive' && !this.pending) {
       this.player.reset();
       this.effects.clear();
@@ -248,6 +262,7 @@ export class Game {
 
   resume() {
     if (this.store.getState().screen !== 'paused') return;
+    enterPlayMode();
     this.input.clear();
     this.input.setCapturing(true);
     this.store.getState().setScreen('playing');
@@ -317,6 +332,7 @@ export class Game {
     const vehicle = entry && entry.vehicle.alive ? entry.vehicle : null;
     this.effects.onEvent(e, vehicle, entry?.slot ?? 0);
     this.combatView.onEvent(e, this.sim, this.paintOf);
+    this.audio.onEvent(e, this);
     const mine = e.vehicleId === PLAYER_ID;
     switch (e.type) {
       case 'impact':
@@ -504,6 +520,7 @@ export class Game {
       if (ui.screen === 'playing') this.pause();
       else if (ui.screen === 'paused') this.resume();
     }
+    if (this.input.consumePressed('mute')) ui.updateSettings({ muted: !ui.settings.muted });
     const paused = ui.screen === 'paused';
     const dt = paused ? 0 : frameDt;
     this.deniedTimer -= dt;
@@ -523,6 +540,7 @@ export class Game {
       this.renderer.adaptResolution(frameDt);
       this.renderer.render();
     }
+    this.audio.update(frameDt, this, ui.screen);
 
     if (this.resultsTimer > 0 && !paused) {
       this.resultsTimer -= frameDt;
@@ -679,6 +697,7 @@ export class Game {
       triangles: info.render.triangles,
       preset: this.renderer.preset.id,
       canvas: { width: this.renderer.renderer.domElement.width, height: this.renderer.renderer.domElement.height },
+      audio: this.audio.telemetry(),
     };
   }
 
@@ -713,6 +732,11 @@ export class Game {
       clearCooldowns() {
         game.player.loadout.cooldowns = {};
         game.player.loadout.lockout = 0;
+      },
+      /** No bots are sent after the player (the match director stands down). */
+      calmBots() {
+        game.session.pressure = 0;
+        for (const b of game.session.brains) b.focus = null;
       },
     };
   }

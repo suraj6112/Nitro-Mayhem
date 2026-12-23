@@ -9,8 +9,13 @@ export function defaultSettings() {
     cameraShake: true,
     showFps: false,
     botDifficulty: DEFAULT_BOT_DIFFICULTY,
+    musicVolume: 0.6,
+    sfxVolume: 0.8,
+    muted: false,
   };
 }
+
+const volume = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : fallback);
 
 /** Reads settings from LocalStorage, dropping anything unknown or invalid. */
 export function loadSettings() {
@@ -22,6 +27,9 @@ export function loadSettings() {
       cameraShake: typeof raw.cameraShake === 'boolean' ? raw.cameraShake : defaults.cameraShake,
       showFps: typeof raw.showFps === 'boolean' ? raw.showFps : defaults.showFps,
       botDifficulty: BOT_DIFFICULTY_IDS.includes(raw.botDifficulty) ? raw.botDifficulty : defaults.botDifficulty,
+      musicVolume: volume(raw.musicVolume, defaults.musicVolume),
+      sfxVolume: volume(raw.sfxVolume, defaults.sfxVolume),
+      muted: typeof raw.muted === 'boolean' ? raw.muted : defaults.muted,
     };
   } catch {
     return defaults;

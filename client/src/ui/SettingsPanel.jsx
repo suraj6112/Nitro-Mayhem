@@ -19,6 +19,28 @@ function Toggle({ label, value, onChange }) {
   );
 }
 
+function Slider({ label, value, onChange, disabled }) {
+  const percent = Math.round(value * 100);
+  return (
+    <div className={`setting-row ${disabled ? 'dimmed' : ''}`}>
+      <span className="setting-label">{label}</span>
+      <div className="slider">
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="5"
+          value={percent}
+          aria-label={`${label} volume`}
+          style={{ '--fill': `${percent}%` }}
+          onChange={(e) => onChange(Number(e.target.value) / 100)}
+        />
+        <span className="slider-value">{percent}%</span>
+      </div>
+    </div>
+  );
+}
+
 export default function SettingsPanel() {
   const settings = useGameStore((s) => s.settings);
   const update = useGameStore((s) => s.updateSettings);
@@ -43,6 +65,10 @@ export default function SettingsPanel() {
       </div>
       <Toggle label="Camera shake" value={settings.cameraShake} onChange={(v) => update({ cameraShake: v })} />
       <Toggle label="Show FPS" value={settings.showFps} onChange={(v) => update({ showFps: v })} />
+      <div className="settings-divider" role="presentation" />
+      <Slider label="Music" value={settings.musicVolume} disabled={settings.muted} onChange={(v) => update({ musicVolume: v })} />
+      <Slider label="Effects" value={settings.sfxVolume} disabled={settings.muted} onChange={(v) => update({ sfxVolume: v })} />
+      <Toggle label="Mute all (M)" value={settings.muted} onChange={(v) => update({ muted: v })} />
     </div>
   );
 }

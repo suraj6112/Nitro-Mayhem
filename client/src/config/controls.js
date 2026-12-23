@@ -18,6 +18,7 @@ export const DEFAULT_KEY_BINDINGS = Object.freeze({
   slot3: ['Digit3', 'Numpad3'],
   recover: ['KeyR'],
   pause: ['KeyP', 'Escape'],
+  mute: ['KeyM'],
 });
 
 /** Keys that pick an ability slot directly, in slot order. */
@@ -42,6 +43,7 @@ export const CONTROL_HELP = [
   { action: 'Pick ability', keys: '1 / 2 / 3' },
   { action: 'Recover', keys: 'R' },
   { action: 'Pause', keys: 'P / Esc' },
+  { action: 'Mute', keys: 'M' },
 ];
 
 export const GAMEPAD_HELP = [

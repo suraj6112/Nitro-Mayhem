@@ -50,12 +50,14 @@ test('touch controls drive and steer with several fingers at once', async ({ pag
   await waitForTelemetry(page, (t) => t.screen === 'playing');
   await expect(page.locator('.touch-controls')).toBeVisible();
   await expect(page.locator('.hud.touch')).toBeVisible();
-  // Free Drive has no combat: no ability buttons.
+  // Free Drive has no combat: no ability buttons. The nitro tank lives on its button.
   await expect(page.locator('.btn-ability')).toHaveCount(0);
+  await expect(page.locator('.btn-nitro .nitro-ring')).toBeVisible();
+  await expect(page.locator('.speedo')).toHaveCount(0);
 
   // Nothing in the HUD may sit under a thumb button.
   const hudBoxes = [];
-  for (const selector of ['.speedo', '.nitro', '.drift-meter', '.mode-chip']) {
+  for (const selector of ['.drift-meter', '.mode-chip', '.hud-pause']) {
     if (await page.locator(selector).count()) hudBoxes.push([selector, await page.locator(selector).boundingBox()]);
   }
   expect(hudBoxes.length).toBeGreaterThanOrEqual(2);
@@ -123,10 +125,16 @@ test('touch bot battle: ability and cycle buttons work and the HUD stays clear o
   await waitForTelemetry(page, (t) => t.screen === 'playing' && t.mode === 'botBattle', { timeout: 15_000 });
   await expect(page.locator('.btn-ability')).toBeVisible();
   await expect(page.locator('.btn-cycle')).toBeVisible();
+  // The touch HUD is compact: the buttons carry the loadout and the nitro tank, and the
+  // scoreboard shows the top three and the player.
+  await expect(page.locator('.ability-bar')).toHaveCount(0);
+  await expect(page.locator('.hud .nitro')).toHaveCount(0);
+  expect(await page.locator('.scoreboard li').count()).toBeLessThanOrEqual(4);
+  await expect(page.locator('.scoreboard li.me')).toHaveCount(1);
 
   // Every HUD block is on screen, and none sits under a thumb button or overlaps another.
   const hud = {};
-  for (const selector of ['.scoreboard', '.match-timer', '.minimap', '.vitals', '.ability-bar', '.nitro']) {
+  for (const selector of ['.scoreboard', '.match-timer', '.minimap', '.vitals', '.hud-pause']) {
     const box = await page.locator(selector).boundingBox();
     expect(box, selector).not.toBeNull();
     expect(box.x, selector).toBeGreaterThanOrEqual(0);
@@ -155,15 +163,44 @@ test('touch bot battle: ability and cycle buttons work and the HUD stays clear o
   const fired = await waitForTelemetry(page, (t) => (t.loadout.cooldowns.plasmaOrb ?? 0) > 0);
   expect(fired.energy).toBeLessThan(before.energy);
 
+  // NEXT shows the ability it switches to, and wraps round the loadout.
+  const slots = before.loadout.slots.length;
   const cycle = centre(await page.locator('.btn-cycle').boundingBox());
   await touch.down(2, cycle.x, cycle.y);
   await touch.up(2);
   await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(1);
-
-  // Tapping a slot on the ability bar selects it.
-  const slot = centre(await page.locator('.ability-slot').first().boundingBox());
-  await touch.down(3, slot.x, slot.y);
+  await touch.down(3, cycle.x, cycle.y);
   await touch.up(3);
-  await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(0);
+  await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(2 % slots);
   await shoot(page, 'mobile-battle');
+});
+
+test('phones play fullscreen and landscape: leaving either pauses the match', async ({ page }) => {
+  const isFullscreen = () => page.evaluate(() => !!document.fullscreenElement);
+  const screen = async () => (await telemetry(page)).screen;
+  const landscape = page.viewportSize();
+
+  // Play goes fullscreen from the same tap.
+  await page.getByRole('button', { name: /^Play/ }).tap();
+  await waitForTelemetry(page, (t) => t.screen === 'playing', { timeout: 15_000 });
+  expect(await isFullscreen()).toBe(true);
+
+  // Leaving fullscreen (a back gesture) pauses behind a gate; one tap goes back in.
+  await page.evaluate(() => document.exitFullscreen());
+  await expect(page.getByRole('dialog', { name: 'Match paused' })).toBeVisible();
+  expect(await screen()).toBe('paused');
+  await shoot(page, 'mobile-fullscreen-gate');
+  await page.getByRole('button', { name: 'Back to fullscreen' }).tap();
+  await expect.poll(screen).toBe('playing');
+  expect(await isFullscreen()).toBe(true);
+
+  // Portrait pauses and asks for a turn; turning back leaves the pause menu up.
+  await page.setViewportSize({ width: landscape.height, height: landscape.width });
+  await expect(page.getByRole('dialog', { name: 'Turn your phone sideways' })).toBeVisible();
+  expect(await screen()).toBe('paused');
+  await shoot(page, 'mobile-rotate-gate');
+  await page.setViewportSize(landscape);
+  await expect(page.getByRole('dialog', { name: 'Turn your phone sideways' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Resume' }).tap();
+  await expect.poll(screen).toBe('playing');
 });

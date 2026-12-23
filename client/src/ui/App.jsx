@@ -5,6 +5,7 @@ import Hud from './Hud.jsx';
 import PauseMenu from './PauseMenu.jsx';
 import TouchControls from './TouchControls.jsx';
 import ResultsScreen from './ResultsScreen.jsx';
+import MobileGate from './MobileGate.jsx';
 
 function LoadingScreen() {
   const progress = useGameStore((s) => s.loadingProgress);
@@ -76,6 +77,42 @@ export default function App({ game }) {
   const setTouchMode = useGameStore((s) => s.setTouchMode);
   const graphicsLost = useGameStore((s) => s.graphicsLost);
 
+  // Interface sounds for every button: a tick on mouse hover, a click on press.
+  useEffect(() => {
+    const buttonOf = (e) => (e.target instanceof Element ? e.target.closest('button, [role="radio"], [role="switch"]') : null);
+    const onOver = (e) => {
+      const b = buttonOf(e);
+      if (!b || b.disabled || e.pointerType !== 'mouse') return;
+      if (e.relatedTarget instanceof Node && b.contains(e.relatedTarget)) return;
+      game.audio.ui('uiHover');
+    };
+    const onClick = (e) => {
+      const b = buttonOf(e);
+      if (!b || b.disabled || b.closest('.touch-controls')) return;
+      game.audio.ui(b.dataset.sound === 'back' ? 'uiBack' : 'uiClick');
+    };
+    window.addEventListener('pointerover', onOver);
+    window.addEventListener('click', onClick, true);
+    return () => {
+      window.removeEventListener('pointerover', onOver);
+      window.removeEventListener('click', onClick, true);
+    };
+  }, [game]);
+
+  // Touch controls and the touch HUD size themselves from the screen height:
+  // --b is one button unit (1% of the height, capped), --hs scales HUD panels.
+  useEffect(() => {
+    const apply = () => {
+      const h = window.innerHeight;
+      const root = document.documentElement.style;
+      root.setProperty('--b', `${Math.min(4.6, h / 100).toFixed(2)}px`);
+      root.setProperty('--hs', Math.max(0.58, Math.min(1, h / 620)).toFixed(3));
+    };
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, []);
+
   // Switch control hints to whatever the player last touched.
   useEffect(() => {
     const onTouch = () => setTouchMode(true);
@@ -100,6 +137,7 @@ export default function App({ game }) {
       {screen === 'results' && <ResultsScreen game={game} />}
       <FpsCounter />
       {graphicsLost && screen !== 'error' && <GraphicsLostOverlay />}
+      <MobileGate game={game} />
     </div>
   );
 }
