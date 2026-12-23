@@ -8,7 +8,8 @@ const UP = new THREE.Vector3(0, 1, 0);
  * - Follows a heading blended between the kart's nose and its velocity, so drifts stay readable.
  * - Pulls in when a wall or platform would block the view.
  * - Widens the field of view while boosting and shakes on impacts (optional).
- * - 'orbit' mode circles the kart slowly for the menu background.
+ * - 'orbit' mode circles the kart slowly for the menu background; dragging turns it
+ *   (orbitDrag) and a quick drag flings it round.
  * - 'death' mode rises above the wreck and watches whoever destroyed the kart
  *   until it respawns.
  */
@@ -21,6 +22,12 @@ export class ChaseCamera {
     this.trauma = 0;
     this.time = 0;
     this.orbitAngle = 0.6;
+    this.orbitHeight = 1.9;
+    this.orbitFling = 0;
+    this.dragging = false;
+    // Sideways pan in metres: the title screen moves the kart right of the menu.
+    this.orbitShift = 0;
+    this.orbitShiftNow = 0;
     this.baseFov = 68;
     this.fov = 60;
     this.pos = new THREE.Vector3(0, 6, 12);
@@ -52,6 +59,14 @@ export class ChaseCamera {
     this.deathWatch = watchView || null;
     this.deathTime = 0;
     this.trauma = Math.max(this.trauma, 0.5);
+  }
+
+  /** Turns the orbit camera by a drag of dx, dy pixels made over dt seconds. */
+  orbitDrag(dx, dy, dt) {
+    const turn = -dx * 0.008;
+    this.orbitAngle += turn;
+    this.orbitHeight = math.clamp(this.orbitHeight + dy * 0.01, 0.8, 4.2);
+    this.orbitFling = math.clamp(turn / Math.max(dt, 1 / 120), -4, 4);
   }
 
   addTrauma(amount) {
@@ -91,10 +106,17 @@ export class ChaseCamera {
     this.time += dt;
     const cam = this.camera;
     if (this.mode === 'orbit') {
-      this.orbitAngle += dt * 0.12;
+      if (!this.dragging) {
+        this.orbitAngle += dt * (0.12 + this.orbitFling);
+        this.orbitFling = math.damp(this.orbitFling, 0, 2.4, dt);
+      }
       const p = kartView.root.position;
-      this.pos.set(p.x + Math.sin(this.orbitAngle) * 7.2, p.y + 1.9, p.z + Math.cos(this.orbitAngle) * 7.2);
-      this.look.set(p.x, p.y + 0.55, p.z);
+      this.orbitShiftNow = math.damp(this.orbitShiftNow, this.orbitShift, 3, dt);
+      // Pan along the camera's right vector, so the kart sits off-centre.
+      const rx = -Math.cos(this.orbitAngle) * this.orbitShiftNow;
+      const rz = Math.sin(this.orbitAngle) * this.orbitShiftNow;
+      this.pos.set(p.x + Math.sin(this.orbitAngle) * 7.2 + rx, p.y + this.orbitHeight, p.z + Math.cos(this.orbitAngle) * 7.2 + rz);
+      this.look.set(p.x + rx, p.y + 0.55, p.z + rz);
       this.fov = math.damp(this.fov, 50, 3, dt);
       cam.position.copy(this.pos);
       cam.lookAt(this.look);

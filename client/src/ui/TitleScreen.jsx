@@ -74,7 +74,10 @@ export default function TitleScreen({ game }) {
 
       <div className="title-footer">
         <ControlsCard />
-        <div className="build-tag">Phase 3 · Visual polish in progress</div>
+        <div className="title-side">
+          <div className="drag-hint" aria-hidden="true">Drag to look around</div>
+          <div className="build-tag">Phase 3 · Visual polish in progress</div>
+        </div>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { math } from '@nitro/shared';
-import { billboardTexture, facadeTextures } from '../rendering/textures.js';
+import { billboardTexture, facadeTextures, tickerTexture } from '../rendering/textures.js';
 import { bake, boxFaces, colorize, merge, transform } from '../rendering/geometry.js';
 
 // Backdrop around the arena: sky dome, stars, skyline, billboards and giant arches.
@@ -66,6 +66,8 @@ const NEON = ['#19e3ff', '#ff2bd6', '#ff7a1a', '#b6ff3b'];
 /** Skyline of towers in rings around the arena, merged into two draw calls. */
 export function createSkyline(halfSize) {
   const rand = math.seededRandom(77);
+  // The stadium (stands and corner towers) fills the square out to about this.
+  const STADIUM_CLEAR = halfSize + 18;
   const surfaces = [];
   const neon = [];
   const rings = [
@@ -76,11 +78,15 @@ export function createSkyline(halfSize) {
   for (const ring of rings) {
     for (let i = 0; i < ring.count; i++) {
       const a = (i / ring.count) * Math.PI * 2 + rand() * 0.08;
-      const r = ring.radius + rand() * 18;
-      const x = Math.cos(a) * r;
-      const z = Math.sin(a) * r;
+      let r = ring.radius + rand() * 18;
       const w = math.lerp(ring.w[0], ring.w[1], rand());
       const l = math.lerp(ring.w[0], ring.w[1], rand());
+      // Keep clear of the stadium square (stands and corner towers): towers near the
+      // diagonals move outwards.
+      const reach = Math.hypot(w, l) / 2;
+      r = Math.max(r, (STADIUM_CLEAR + reach) / Math.max(Math.abs(Math.cos(a)), Math.abs(Math.sin(a))));
+      const x = Math.cos(a) * r;
+      const z = Math.sin(a) * r;
       const h = math.lerp(ring.h[0], ring.h[1], rand());
       const yaw = -a + Math.PI / 2;
       const tiers = rand() < 0.45 ? 2 : 1;
@@ -122,9 +128,16 @@ export function createSkyline(halfSize) {
   return group;
 }
 
-/** Holographic billboards on pylons just outside the walls. */
+/**
+ * Holographic billboards on pylons just outside the walls, high enough to clear the
+ * grandstands, each with a scrolling ticker under it.
+ * userData: holders (one per billboard), spots (their positions) and ticker (the
+ * ticker material, to scroll).
+ */
 export function createBillboards(halfSize) {
   const group = new THREE.Group();
+  const holders = [];
+  const tickers = [];
   const spots = [
     { x: 0, z: -(halfSize + 9), yaw: 0 },
     { x: 0, z: halfSize + 9, yaw: Math.PI },
@@ -141,16 +154,25 @@ export function createBillboards(halfSize) {
       new THREE.PlaneGeometry(26, 13),
       new THREE.MeshBasicMaterial({ map: billboardTexture(i), color: new THREE.Color(1.6, 1.6, 1.6), side: THREE.DoubleSide }),
     );
-    screen.position.y = 16;
+    screen.position.y = 20;
     const frame = new THREE.Mesh(new THREE.BoxGeometry(27.4, 14.4, 0.6), poleMat);
-    frame.position.set(0, 16, -0.4);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 10, 8), poleMat);
-    pole.position.y = 4.5;
+    frame.position.set(0, 20, -0.4);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.9, 13, 8), poleMat);
+    pole.position.y = 6;
     holder.add(screen, frame, pole);
     holder.userData.screen = screen;
+    holder.updateMatrix();
+    const ticker = new THREE.PlaneGeometry(26, 1.3);
+    const uv = ticker.attributes.uv;
+    for (let k = 0; k < uv.count; k++) uv.setX(k, uv.getX(k) * 2);
+    tickers.push(bake(ticker, new THREE.Matrix4().makeTranslation(0, 12, 0.05).premultiply(holder.matrix)));
+    holders.push(holder);
     group.add(holder);
   });
+  const tickerMat = new THREE.MeshBasicMaterial({ map: tickerTexture(), color: new THREE.Color(1.5, 1.5, 1.5), side: THREE.DoubleSide });
+  group.add(new THREE.Mesh(merge(tickers), tickerMat));
   group.name = 'billboards';
+  group.userData = { holders, spots, ticker: tickerMat };
   return group;
 }
 

@@ -9,6 +9,9 @@ const STINGER_HOLD = 3.2;
 const INTENSE_FROM = 30;
 // One impact sound per kart at most this often.
 const IMPACT_GAP = 0.12;
+// The crowd roars only for moments at least this big, and not more often than this.
+const CROWD_MIN = 0.5;
+const CROWD_GAP = 1.5;
 
 const ABILITY_SOUNDS = new Set([
   'plasmaOrb', 'shockwave', 'magneticPulse', 'gravityFlip', 'nitroRam', 'electricTrail', 'phaseShift', 'energyShield',
@@ -25,6 +28,7 @@ export class GameAudio {
     this.engineSound = new EngineSound(this.engine);
     this.music = new Music(this.engine);
     this.lastImpact = new Map();
+    this.lastCrowd = -Infinity;
     this.stingerTimer = 0;
     this.lastResultsKey = null;
     this.time = 0;
@@ -50,6 +54,13 @@ export class GameAudio {
   /** Interface sounds (hover, click, back). */
   ui(name) {
     this.engine.play(name);
+  }
+
+  /** The crowd roars for a big moment (amount 0 to 1); small moments stay quiet. */
+  crowd(amount) {
+    if (amount < CROWD_MIN || this.time - this.lastCrowd < CROWD_GAP) return;
+    this.lastCrowd = this.time;
+    this.engine.play('crowd', { amount, volume: 0.7 });
   }
 
   // ------------------------------------------------------------------ events

@@ -334,6 +334,107 @@ export function billboardTexture(variant) {
   });
 }
 
+/** Hanging team banner: white artwork, tinted per banner by its instance colour. */
+export function bannerTexture() {
+  return cached('banner', () => {
+    const w = 128;
+    const h = 320;
+    const [c, ctx] = makeCanvas(w, h);
+    ctx.fillStyle = 'rgba(255,255,255,0.32)';
+    ctx.fillRect(0, 0, w, h);
+    // Swallowtail cut at the bottom
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    ctx.lineTo(w / 2, h - 46);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, w, 14);
+    ctx.fillRect(0, 0, 8, h - 40);
+    ctx.fillRect(w - 8, 0, 8, h - 40);
+    // Chevrons and a diamond emblem
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 9;
+    for (const y of [70, 100, 130]) {
+      ctx.beginPath();
+      ctx.moveTo(24, y);
+      ctx.lineTo(w / 2, y + 22);
+      ctx.lineTo(w - 24, y);
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.moveTo(w / 2, 170);
+    ctx.lineTo(w - 26, 214);
+    ctx.lineTo(w / 2, 258);
+    ctx.lineTo(26, 214);
+    ctx.closePath();
+    ctx.fill();
+    return toTexture(c, { repeat: false });
+  });
+}
+
+/** Scrolling news ticker under the billboards. Repeats horizontally. */
+export function tickerTexture() {
+  return cached('ticker', () => {
+    const w = 1024;
+    const h = 64;
+    const [c, ctx] = makeCanvas(w, h);
+    ctx.fillStyle = '#060a1c';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#19e3ff';
+    ctx.fillRect(0, 0, w, 3);
+    ctx.fillRect(0, h - 3, w, 3);
+    ctx.font = 'italic 900 34px "Segoe UI", Arial, sans-serif';
+    ctx.textBaseline = 'middle';
+    const items = [['NITRO MAYHEM', '#ff7a1a'], ['DRIFT HARD', '#19e3ff'], ['BOOST HARDER', '#ff2bd6'], ['OWN THE ARENA', '#b6ff3b']];
+    const gap = w / items.length;
+    items.forEach(([text, color], i) => {
+      const x = i * gap + 18;
+      ctx.fillStyle = color;
+      ctx.fillText(text, x, h / 2 + 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('◆', x + gap - 46, h / 2 + 2);
+    });
+    return toTexture(c);
+  });
+}
+
+/** Flowing energy chevrons for the wall conduits. Repeats horizontally. */
+export function conduitTexture() {
+  return cached('conduit', () => {
+    const w = 256;
+    const h = 32;
+    const [c, ctx] = makeCanvas(w, h);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    for (let i = 0; i < 4; i++) {
+      const x = i * 64;
+      // Each chevron fades in from its tail to a white-hot tip.
+      const g = ctx.createLinearGradient(x, 0, x + 52, 0);
+      g.addColorStop(0, 'rgba(25,227,255,0)');
+      g.addColorStop(0.7, 'rgba(25,227,255,0.9)');
+      g.addColorStop(1, 'rgba(255,255,255,1)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x, 4);
+      ctx.lineTo(x + 40, 4);
+      ctx.lineTo(x + 52, h / 2);
+      ctx.lineTo(x + 40, h - 4);
+      ctx.lineTo(x, h - 4);
+      ctx.lineTo(x + 12, h / 2);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(25,227,255,0.35)';
+    ctx.fillRect(0, 0, w, 2);
+    ctx.fillRect(0, h - 2, w, 2);
+    return toTexture(c);
+  });
+}
+
 /**
  * Painted arena markings for a whole arena floor, drawn in world space.
  * draw(ctx, toPx) receives a helper mapping world metres to canvas pixels.

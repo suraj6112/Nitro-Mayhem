@@ -10,7 +10,9 @@ import { DEFAULT_KEY_BINDINGS } from '../config/controls.js';
 import { GRAPHICS_PRESETS } from '../config/graphics.js';
 import { InputManager } from '../controls/InputManager.js';
 import { CombatView } from '../effects/CombatView.js';
+import { Confetti } from '../effects/Confetti.js';
 import { Effects } from '../effects/Effects.js';
+import { SpeedLines } from '../effects/SpeedLines.js';
 import { GameRenderer } from '../rendering/GameRenderer.js';
 import { Minimap } from '../ui/Minimap.js';
 import { WorldLabels } from '../ui/WorldLabels.js';
@@ -24,6 +26,7 @@ const MINIMAP_INTERVAL = 1 / 12;
 // Seconds the FINISH banner shows before the results screen.
 const RESULTS_DELAY = 2.6;
 const TIER_TONES = ['cyan', 'cyan', 'orange', 'magenta'];
+const SPEED_LINE_COLORS = { speed: '#d8f6ff', nitro: '#7cf3ff', ram: '#ffb070' };
 const STREAK_TEXT = { 2: 'DOUBLE TAKEDOWN', 3: 'TRIPLE TAKEDOWN', 4: 'UNSTOPPABLE', 5: 'MAYHEM MACHINE' };
 const DENIED_TEXT = {
   energy: 'NOT ENOUGH ENERGY',
@@ -96,10 +99,13 @@ export class Game {
     store.setLoading(0.25);
     await nextFrame();
     this.arenaView = new ArenaView(NEON_CIRCUIT, this.renderer);
+    this.arenaView.setPreset(this.renderer.preset);
     store.setLoading(0.5);
     await nextFrame();
     this.effects = new Effects(this.renderer.scene, this.renderer.preset);
     this.combatView = new CombatView(this.renderer.scene, this.effects);
+    this.speedLines = new SpeedLines(this.renderer.scene);
+    this.confetti = new Confetti(this.renderer.scene);
     this.labels = new WorldLabels(this.container);
     this.minimap = new Minimap(NEON_CIRCUIT);
     this.camera = new ChaseCamera(this.renderer.camera, null);
@@ -110,7 +116,9 @@ export class Game {
 
     this.unsubscribe = this.store.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
+      if (state.screen !== prev.screen) this.renderer.renderer.domElement.classList.toggle('orbit-drag', state.screen === 'title');
     });
+    this.listenOrbitDrag();
     this.audio.applySettings(store.settings);
     // Browsers allow audio only after the player interacts with the page.
     this.onGesture = () => this.audio.unlock();
@@ -149,6 +157,7 @@ export class Game {
     if (settings.graphics !== prev.graphics) {
       this.renderer.setPreset(settings.graphics);
       this.effects.setPreset(GRAPHICS_PRESETS[settings.graphics]);
+      this.arenaView.setPreset(GRAPHICS_PRESETS[settings.graphics]);
     }
     this.camera.shakeEnabled = settings.cameraShake;
     if (settings.musicVolume !== prev.musicVolume || settings.sfxVolume !== prev.sfxVolume || settings.muted !== prev.muted) {
@@ -187,6 +196,7 @@ export class Game {
     this.labelsWanted = combat;
     this.arenaView.invalidateBarriers();
     this.effects.clear();
+    this.confetti.clear();
     this.resultsTimer = 0;
     this.store.getState().setMatchInfo({
       mode: session.mode.id,
@@ -231,6 +241,7 @@ export class Game {
     if (this.session?.mode.id === 'freeDrive' && !this.pending) {
       this.player.reset();
       this.effects.clear();
+      this.confetti.clear();
       this.enterPlay();
       return Promise.resolve();
     }
@@ -288,6 +299,7 @@ export class Game {
     if (this.session?.mode.id === 'freeDrive' && !this.pending) {
       this.player.reset();
       this.effects.clear();
+      this.confetti.clear();
       toTitle();
       return Promise.resolve();
     }
@@ -342,6 +354,7 @@ export class Game {
         if (!mine) break;
         this.camera.addTrauma(Math.min(0.35, e.airTime * 0.25));
         if (e.airTime > 0.85) this.toast({ text: `BIG AIR  ${e.airTime.toFixed(1)}s`, tone: 'lime' });
+        if (e.airTime > 1.2) this.cheer(0.45);
         break;
       case 'driftStart':
         entry?.view.driftHop();
@@ -350,6 +363,7 @@ export class Game {
         if (mine && e.tier > 0) {
           const combo = e.combo > 1 ? `  x${e.multiplier.toFixed(2).replace(/0$/, '')}` : '';
           this.toast({ text: `DRIFT LV${e.tier}${combo}  +${e.points}`, tone: TIER_TONES[e.tier], size: e.tier >= 3 ? 'lg' : 'md' });
+          if (e.tier >= 3) this.cheer(0.5);
         }
         break;
       case 'comboBroken':
@@ -424,6 +438,7 @@ export class Game {
         break;
       case 'matchStart':
         ui.showBanner({ text: 'GO!', tone: 'lime', duration: 900 });
+        this.cheer(0.9);
         break;
       case 'finalCountdown':
         if (e.value <= 3) ui.showBanner({ text: String(e.value), tone: 'orange', size: 'md', duration: 800 });
@@ -471,8 +486,45 @@ export class Game {
     }
   }
 
+  /** On the title screen, dragging the scene turns the camera round the kart. */
+  listenOrbitDrag() {
+    const canvas = this.renderer.renderer.domElement;
+    let drag = null;
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      this.camera.dragging = false;
+      canvas.classList.remove('grabbing');
+    };
+    canvas.addEventListener('pointerdown', (e) => {
+      if (this.store.getState().screen !== 'title' || this.camera.mode !== 'orbit' || e.button > 0) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
+      canvas.setPointerCapture(e.pointerId);
+      this.camera.dragging = true;
+      canvas.classList.add('grabbing');
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      this.camera.orbitDrag(e.clientX - drag.x, e.clientY - drag.y, Math.max(0.001, (e.timeStamp - drag.t) / 1000));
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      drag.t = e.timeStamp;
+    });
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+  }
+
+  /** The stadium crowd jumps up, and roars for the bigger moments (amount 0 to 1). */
+  cheer(amount) {
+    this.arenaView.cheer(amount);
+    this.audio.crowd(amount);
+  }
+
   onDestroyed(e) {
     const ui = this.store.getState();
+    // The crowd goes wild for takedowns, and loudest when the player is involved.
+    const involved = e.victimId === PLAYER_ID || e.killerId === PLAYER_ID;
+    this.cheer(e.killerId ? (involved ? 1 : 0.75) : 0.5);
     const victim = this.participantInfo(e.victimId);
     const killer = this.participantInfo(e.killerId);
     ui.pushFeed({ killer, victim, cause: e.cause });
@@ -494,11 +546,20 @@ export class Game {
 
   onMatchEnd(e) {
     const ui = this.store.getState();
+    this.cheer(1);
     const results = e.results.map((r) => ({ ...r, isPlayer: r.id === PLAYER_ID }));
     ui.setResults({ standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name });
     ui.setDeath(null);
     ui.showBanner({ text: 'FINISH', tone: 'orange', size: 'xl', duration: RESULTS_DELAY * 1000 });
     this.resultsTimer = RESULTS_DELAY;
+    this.celebrateWinner();
+  }
+
+  /** Confetti bursts over the winner's kart (the results camera circles it). */
+  celebrateWinner() {
+    const winner = this.match?.results?.[0];
+    const entry = winner ? this.views.get(winner.id) : null;
+    if (entry?.vehicle.alive) this.confetti.burst(entry.view.root.position);
   }
 
   // ---------------------------------------------------------------- render
@@ -527,12 +588,21 @@ export class Game {
 
     for (const k of this.kartList) k.view.update(paused ? 1 : alpha, dt);
     const simTime = this.sim.time - (1 - alpha) * SIM_DT;
+    // A stadium wave on the title, during the countdown and after the final whistle.
+    const matchState = this.match?.state;
+    this.arenaView.setWave(ui.screen === 'title' || ui.screen === 'results' || matchState === 'countdown' || matchState === 'ended');
     this.arenaView.update(dt, simTime, this.sim, this.player);
     const focus = this.focusEntry(ui.screen);
     const fp = this.camera.mode === 'death' ? this.camera.deathFocus : focus.view.root.position;
     this.arenaView.focusShadows(fp.x, fp.z);
     this.effects.update(dt, this.kartList, this.renderer.camera, this.renderer.height * this.renderer.pixelRatio);
     this.combatView.update(dt, paused ? 1 : alpha, this.renderer.camera);
+    // The results screen keeps the confetti coming.
+    if (ui.screen === 'results' && !this.confetti.active) this.celebrateWinner();
+    this.confetti.update(dt);
+    this.updateSpeedLines(dt, ui.screen);
+    // On wide screens the title menu covers the left side: show the kart to its right.
+    this.camera.orbitShift = ui.screen === 'title' && this.renderer.width > this.renderer.height * 1.2 ? 2.6 : 0;
     this.camera.update(paused ? 0 : frameDt, focus.view, focus.vehicle);
     this.labels.setVisible(this.labelsWanted && (ui.screen === 'playing' || ui.screen === 'paused'));
     this.labels.update(dt, this.renderer.camera, this.renderer.width, this.renderer.height, this.views, COMBAT.health.max);
@@ -567,6 +637,21 @@ export class Game {
       this.minimapTimer = 0;
       this.drawMinimap();
     }
+  }
+
+  /** Streaks rush past at top speed and while boosting (nitro tints them cyan, a ram orange). */
+  updateSpeedLines(dt, screen) {
+    const v = this.player;
+    let target = 0;
+    let color = SPEED_LINE_COLORS.speed;
+    if (screen === 'playing' && this.camera.mode === 'chase' && v?.alive) {
+      const top = v.cfg.engine.maxSpeed;
+      const fast = math.clamp((v.forwardSpeed - top * 0.8) / (top * 0.25), 0, 1);
+      target = fast * 0.55 + (v.boosting ? 0.45 : 0);
+      if (v.fx.ram > 0) color = SPEED_LINE_COLORS.ram;
+      else if (v.nitroActive) color = SPEED_LINE_COLORS.nitro;
+    }
+    this.speedLines.update(dt, Math.min(1, target), this.renderer.width / Math.max(1, this.renderer.height), color);
   }
 
   /** The HUD hands its canvas over when it mounts (and null when it unmounts). */

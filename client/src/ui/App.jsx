@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
+import { isHandheld } from '../core/screenMode.js';
 import { useGameStore } from './store.js';
 import TitleScreen from './TitleScreen.jsx';
 import Hud from './Hud.jsx';
@@ -7,8 +8,30 @@ import TouchControls from './TouchControls.jsx';
 import ResultsScreen from './ResultsScreen.jsx';
 import MobileGate from './MobileGate.jsx';
 
+// One tip shows while the game loads, worded for the controls the device has.
+const TIPS = {
+  keys: [
+    <>Hold <b>Space</b> while steering to drift. Longer drifts charge bigger boosts.</>,
+    <>Magenta <b>pods</b> unlock new abilities. Switch between them with <b>Q</b>.</>,
+    <>Flipped over? Press <b>R</b> to get back on your wheels.</>,
+  ],
+  touch: [
+    <>Hold <b>DRIFT</b> while steering. Longer drifts charge bigger boosts.</>,
+    <>Magenta <b>pods</b> unlock new abilities. Tap <b>NEXT</b> to switch between them.</>,
+    <>Flipped over? Tap <b>RECOVER</b> to get back on your wheels.</>,
+  ],
+  both: [
+    <>Drifts, big landings, gates and lime <b>capsules</b> all charge your energy.</>,
+    <>Takedowns score the most, but <b>assists</b> count too.</>,
+  ],
+};
+
 function LoadingScreen() {
   const progress = useGameStore((s) => s.loadingProgress);
+  const [tip] = useState(() => {
+    const list = [...(isHandheld() ? TIPS.touch : TIPS.keys), ...TIPS.both];
+    return list[Math.floor(Math.random() * list.length)];
+  });
   return (
     <div className="loading-screen" role="status" aria-live="polite">
       <div className="logo logo-sm">
@@ -17,6 +40,7 @@ function LoadingScreen() {
       </div>
       <div className="loading-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
       <div className="loading-label">Building Neon Circuit</div>
+      <p className="loading-tip">{tip}</p>
     </div>
   );
 }

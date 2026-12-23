@@ -8,6 +8,7 @@ import {
   bake, bar, boxBandTrims, boxFaces, boxTopTrims, colorize, merge, transform, wedgeFaces,
 } from '../rendering/geometry.js';
 import { createArches, createBillboards, createSkyline, createSky, createStars } from './cityscape.js';
+import { Stadium } from './stadium.js';
 
 const ACCENTS = { cyan: '#19e3ff', orange: '#ff7a1a', magenta: '#ff2bd6', lime: '#b6ff3b', yellow: '#ffc21a' };
 
@@ -42,6 +43,21 @@ export class ArenaView {
     this.group.add(createSky(arena.theme), createStars(), createSkyline(half), createArches(half));
     this.billboards = createBillboards(half);
     this.group.add(this.billboards);
+    this.stadium = new Stadium(arena, this.billboards.userData.spots);
+    this.group.add(this.stadium.group);
+  }
+
+  setPreset(preset) {
+    this.stadium.setPreset(preset);
+  }
+
+  /** The crowd reacts to a big moment (1 = a takedown). */
+  cheer(amount) {
+    this.stadium.cheer(amount);
+  }
+
+  setWave(on) {
+    this.stadium.setWave(on);
   }
 
   createMaterials() {
@@ -524,10 +540,12 @@ export class ArenaView {
       orbitB.rotation.z = t * 0.6;
     }
 
-    for (const holder of this.billboards.children) {
+    for (const holder of this.billboards.userData.holders) {
       const s = holder.userData.screen;
       s.material.color.setScalar(1.45 + Math.sin(t * 7 + holder.position.x) * 0.08 + (Math.random() < 0.004 ? -0.8 : 0));
     }
+    this.billboards.userData.ticker.map.offset.x += dt * 0.08;
+    this.stadium.update(dt, t);
 
     if (this.barrierMesh && sim) this.syncBarriers(sim);
   }

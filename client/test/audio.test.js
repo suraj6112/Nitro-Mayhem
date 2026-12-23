@@ -133,6 +133,7 @@ describe('sound list', () => {
       'impact', 'ram', 'land', 'boostPad', 'gate', 'nitro', 'driftTier', 'driftBoost', 'comboBroken', 'barrier', 'nearMiss',
       'respawn', 'pickupEnergy', 'pickupAbility', 'abilityDenied', 'hitConfirm', 'takedown', 'damage', 'explosion',
       'shieldHit', 'shieldBreak', 'zap', 'orbBurst', 'orbFizzle', 'countdown', 'go', 'finalTick', 'uiHover', 'uiClick', 'uiBack',
+      'crowd',
     ];
     for (const name of [...abilities, ...events]) expect(RECIPE_NAMES).toContain(name);
   });

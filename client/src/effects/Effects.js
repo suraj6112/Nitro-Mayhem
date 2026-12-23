@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { COMBAT } from '@nitro/shared';
 import { ParticlePool } from './ParticlePool.js';
 import { SkidMarks } from './SkidMarks.js';
 
@@ -12,6 +13,9 @@ const TIER_COLORS = [
 export const MAX_KARTS = 8;
 // Karts further than this from the camera emit no tyre smoke, sparks or flames.
 const EMIT_DISTANCE = 75;
+// A damaged kart smokes below this share of its health, and burns below the second.
+const DAMAGE_SMOKE_AT = 0.6;
+const DAMAGE_FIRE_AT = 0.3;
 
 /** Turns kart state and simulation events into smoke, sparks, flames and tyre marks, for every kart. */
 export class Effects {
@@ -37,7 +41,7 @@ export class Effects {
   emitterFor(vehicle) {
     let e = this.emitters.get(vehicle.id);
     if (!e) {
-      e = { smoke: [0, 0], drift: [0, 0], flame: [0, 0], status: [0] };
+      e = { smoke: [0, 0], drift: [0, 0], flame: [0, 0], status: [0], damage: [0, 0] };
       this.emitters.set(vehicle.id, e);
     }
     return e;
@@ -127,6 +131,31 @@ export class Effects {
     } else {
       emit.flame[0] = 0;
       emit.flame[1] = 0;
+    }
+
+    // Damage: grey smoke from the engine when hurt, black smoke and flames when nearly destroyed.
+    const health = vehicle.health / COMBAT.health.max;
+    if (health < DAMAGE_SMOKE_AT) {
+      this.fwd.set(0, 0, -1).applyQuaternion(kartView.root.quaternion);
+      const burning = health < DAMAGE_FIRE_AT;
+      const ex = p.x - this.fwd.x * 0.75;
+      const ey = p.y + 0.7;
+      const ez = p.z - this.fwd.z * 0.75;
+      const puffs = this.take(emit.damage, 0, burning ? 26 : 14, dt);
+      for (let n = 0; n < puffs; n++) {
+        const shade = burning ? 0.2 + rand() * 0.1 : 0.5 + rand() * 0.12;
+        this.smoke.spawn(ex + (rand() - 0.5) * 0.4, ey, ez + (rand() - 0.5) * 0.4,
+          lv.x * 0.3 + (rand() - 0.5) * 0.8, 1.2 + rand() * 1.2, lv.z * 0.3 + (rand() - 0.5) * 0.8,
+          { life: 1.2 + rand() * 0.6, size0: 0.7, size1: burning ? 3.4 : 2.6, r: shade, g: shade * 1.03, b: shade * 1.15, alpha: burning ? 0.9 : 0.7, drag: 1.3 });
+      }
+      if (burning) {
+        const flames = this.take(emit.damage, 1, 40, dt);
+        for (let n = 0; n < flames; n++) {
+          this.sparks.spawn(ex + (rand() - 0.5) * 0.4, ey - 0.05, ez + (rand() - 0.5) * 0.4,
+            lv.x * 0.7 + (rand() - 0.5), 1.6 + rand() * 1.8, lv.z * 0.7 + (rand() - 0.5),
+            { life: 0.3 + rand() * 0.18, size0: 0.85, size1: 0.15, r: 1, g: 0.35 + rand() * 0.25, b: 0.05, alpha: 0.85, drag: 2.2 });
+        }
+      }
     }
 
     // Status sparks: electric slow (lime crackle) and scrambled steering (magenta swirl).

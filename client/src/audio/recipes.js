@@ -82,6 +82,21 @@ export const RECIPES = {
     noise(a, o, t, { type: 'bandpass', freq: 600, to: 4000, glide: 0.3, q: 1.5, decay: 0.45, peak: 0.2 }),
   ),
   finalTick: (a, o, t) => tone(a, o, t, { type: 'triangle', freq: 990, decay: 0.14, peak: 0.18 }),
+  // The stadium crowd: noise through vowel-like bands swells in and dies away, with a
+  // few whistles on top. `amount` (0 to 1) is how big the moment was.
+  crowd: (a, o, t, { amount = 1 }) => {
+    let end = 0;
+    for (const [freq, q, peak] of [[430, 1.3, 0.24], [980, 1.8, 0.17], [2400, 2.4, 0.08]]) {
+      end = Math.max(end, noise(a, o, t, { type: 'bandpass', freq, to: freq * 1.18, glide: 0.45, q, attack: 0.2, decay: 0.75 + amount * 0.35, peak: peak * amount }));
+    }
+    const whistles = Math.round(amount * 3);
+    for (let i = 0; i < whistles; i++) {
+      const at = 0.08 + Math.random() * 0.5;
+      const f = 1500 + Math.random() * 900;
+      end = Math.max(end, at + tone(a, o, t + at, { freq: f, to: f * 1.35, glide: 0.22, attack: 0.03, decay: 0.32, peak: 0.03 * amount }));
+    }
+    return end;
+  },
 
   // ----------------------------------------------------------------- driving
   impact: (a, o, t, { strength = 0.5 }) => Math.max(

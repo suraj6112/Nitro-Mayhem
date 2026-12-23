@@ -202,7 +202,11 @@ function Vitals({ hud }) {
       )}
       <div className={`vital health ${hp <= 0.35 ? 'low' : ''}`} aria-label={`Health ${health}`}>
         <span className="vital-label">HP</span>
-        <div className="vital-bar"><div style={{ transform: `scaleX(${hp})` }} /></div>
+        <div className="vital-bar">
+          {/* The trail lingers where the health was, then drains: big hits read at a glance. */}
+          <div className="vital-trail" style={{ transform: `scaleX(${hp})` }} />
+          <div className="vital-fill" style={{ transform: `scaleX(${hp})` }} />
+        </div>
         <span className="vital-value">{health}</span>
       </div>
       <div className="vital energy" aria-label={`Energy ${Math.floor(energy)}`}>
