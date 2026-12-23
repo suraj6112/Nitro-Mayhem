@@ -1,0 +1,189 @@
+# Nitro Mayhem
+
+A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
+
+**Current state: Phase 2, offline combat.** The game has two modes:
+
+- **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
+- **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
+
+There is one kart class (the Phantom) and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
+
+Audio, more karts and arenas, progression, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+
+## Requirements
+
+- Node.js 22.12 or newer (tested on 22.19), npm 10
+- A browser with WebGL 2 (current Chrome, Edge, Firefox or Safari)
+
+## Install and run
+
+```bash
+npm install
+npm run dev        # development server at http://127.0.0.1:5173
+```
+
+| Command | What it does |
+| --- | --- |
+| `npm run dev` | Vite development server with hot reload |
+| `npm run build` | Production build into `client/dist/` |
+| `npm run preview` | Serves the production build at http://127.0.0.1:4173 |
+| `npm test` | Unit tests for the simulation (Vitest, Node only, no browser) |
+| `npm run test:e2e` | Builds, then runs the browser tests (Playwright) |
+| `npm run test:all` | Unit tests, then build and browser tests |
+
+### Browser tests
+
+The browser tests drive the real production build in headless Chromium with GPU-backed WebGL. Install Playwright's Chromium once:
+
+```bash
+npx playwright install chromium
+```
+
+If that Chromium is not installed, the config falls back to the newest Chromium already in Playwright's cache, or to the browser at `PW_CHROMIUM_PATH`. Screenshots from every run are saved to `e2e/screenshots/`, and failure traces go to `test-results/`. On Linux CI without a GPU the tests use SwiftShader, which works but runs slowly.
+
+The preset test runs a bot battle with eight karts and prints frame rate, draw calls and triangle counts for each graphics preset as `[performance]`.
+
+## Game modes
+
+**Bot Battle** (PLAY on the title screen):
+
+- You against seven bots. Every bot shows a **BOT** tag above its kart, on the scoreboard and on the results screen.
+- A 3-second countdown with the karts held still, then 3 minutes. The last 10 seconds are announced.
+- **Scoring:** 100 points per elimination and 40 per assist. Ties are broken by eliminations, then fewest deaths, then damage dealt.
+- A wrecked kart respawns after 3 seconds, away from enemies when possible. It is protected for 3 seconds, or until it attacks.
+- **Results:** rank, score, eliminations, deaths, assists, damage and drift points for every driver. Play again starts a fresh match; Main menu returns to the title.
+
+**Free Drive:** no timer, no bots and no damage. Use it to practise driving.
+
+### Abilities and energy
+
+Every kart starts with the Plasma Orb and one random ability, and can carry three. Driving into an ability pod adds another. An ability costs energy (the EN bar) and then cools down.
+
+| Ability | Cost | Cooldown | What it does |
+| --- | --- | --- | --- |
+| Plasma Orb | 20 | 4 s | Slow, gently homing orb that bursts on impact |
+| Shockwave | 30 | 7 s | Ring of force that shoves nearby karts away |
+| Magnetic Pulse | 30 | 9 s | Drags nearby karts in and scrambles their steering |
+| Gravity Flip | 35 | 10 s | Throws nearby karts into the air, where they cannot steer |
+| Nitro Ram | 25 | 9 s | Overdrive: faster, rams hurt far more, and you shrug off ram damage |
+| Electric Trail | 25 | 11 s | Crackling trail that slows and zaps karts driving through it |
+| Phase Shift | 25 | 12 s | Pass through karts, barriers and hazards, untouchable |
+| Energy Shield | 25 | 12 s | Bubble that absorbs damage and blocks pulls, slows and launches |
+
+Every ability has a counter. The pause menu lists your current abilities with their counters.
+
+**Energy comes from:**
+
+- Releasing a drift: 10, 20 or 32 by tier, multiplied by the combo.
+- Clean landings after a jump.
+- Energy gates and energy capsules: 20 each.
+- Near misses, such as dodging an orb or passing an enemy closely at speed.
+
+Hitting a wall sideways breaks the drift combo.
+
+### Bot difficulty
+
+Choose **Easy**, **Normal** or **Hard** under the PLAY button. The choice is saved with the settings.
+
+- Difficulty sets how well bots drive, aim and use abilities.
+- Each bot also has a personality (brawler, hunter, collector, stuntman, trickster or tank) that sets what it wants to do. Bots pick their own targets and goals; they do not all chase the player.
+
+## Controls
+
+| Action | Keyboard | Gamepad | Touch |
+| --- | --- | --- | --- |
+| Accelerate / brake and reverse | W / S or ↑ / ↓ | RT / LT | GAS / BRAKE buttons |
+| Steer | A / D or ← / → | Left stick | Drag the left half of the screen |
+| Drift (hold while steering) | Space | A | DRIFT button |
+| Nitro | Shift | X or RB | NITRO button |
+| Recover when stuck or flipped | R | Y | RECOVER button (shows when flipped) |
+| Use the selected ability | E or Enter | B | Ability button (shows the ability's icon) |
+| Next ability | Q | LB | Cycle button |
+| Pick ability slot 1, 2 or 3 | 1 / 2 / 3 | — | Tap the slot on the ability bar |
+| Pause | P or Esc | Start | Pause button, top right |
+
+Drift is on **Space, not Ctrl**. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and a web page cannot block that shortcut.
+
+Keys are read by physical position (`KeyboardEvent.code`), so WASD works on any keyboard layout. A flipped kart also turns itself upright after about 1.3 seconds. The ability and cycle buttons appear on touch screens only in Bot Battle.
+
+## Settings
+
+The title screen and pause menu have:
+
+- **Graphics:** Low, Medium or High. Touch devices start on Medium; everything else starts on High.
+- **Camera shake:** on or off.
+- **Show FPS:** on or off.
+
+Settings, including the bot difficulty, are saved in the browser's LocalStorage under `nitro-mayhem:settings:v1`.
+
+| Preset | Pixel ratio cap | Shadows | Bloom | MSAA | Particles |
+| --- | --- | --- | --- | --- | --- |
+| Low | 1 | off | off | browser default | 50 % |
+| Medium | 1.5 | 1024 px | half resolution | 2× | 80 % |
+| High | 2 | 2048 px | full resolution | 4× | 100 % |
+
+All presets use dynamic resolution. Render resolution drops in steps when frames run long, down to 60 % (Low), 70 % (Medium) or 75 % (High). It climbs back when there is headroom.
+
+## Project layout
+
+```
+shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser APIs,
+          so the future game server can run the same physics.
+  src/config/      Balance data: kart tuning (vehicles.js), arena layouts (arenas/),
+                   abilities.js, combat.js (health, energy, respawn, scoring),
+                   bots.js (difficulty, personalities, roster), match.js (modes)
+  src/vehicle/     VehicleSim: suspension, grip, drift, nitro, recovery
+  src/physics/     Rapier setup, arena colliders, moving hazards, barriers
+  src/sim/         Simulation: fixed 60 Hz step and game events
+  src/combat/      CombatSystem (health, damage, destruction, respawn),
+                   AbilitySystem (loadouts and the eight abilities), PickupSystem
+  src/bots/        NavGraph (arena navigation) and BotBrain (bot driver)
+  src/match/       Match (countdown, timer, scoring) and MatchSession (one match)
+  test/            Vitest unit tests
+client/   The browser game (Vite, Three.js, React for menus, Zustand for UI state)
+  src/core/        Game wiring and the fixed-step loop
+  src/rendering/   Renderer, post-processing, procedural textures and geometry
+  src/arenas/      Arena visuals and the city backdrop
+  src/vehicles/    Kart model and its animation
+  src/camera/      Chase camera
+  src/controls/    Keyboard, gamepad and touch input
+  src/effects/     Particles, skid marks, sparks; CombatView (ability effects,
+                   explosions, pickups)
+  src/ui/          Menus, HUD, results screen, minimap, nameplates and damage
+                   numbers, touch controls, styles
+e2e/      Playwright browser tests
+docs/     Architecture notes
+```
+
+`server/` (Colyseus game server) and `assets/` (audio and other source assets) arrive in the phases that need them.
+
+## Deployment
+
+`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 1.96 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
+
+The game portal SDK (ads, loading events, gameplay start and stop) is not integrated yet; that is Phase 7. Before uploading anywhere, check the portal's current developer requirements for file limits, SDK use and ad rules.
+
+### Debug hook
+
+In development builds, or with `?debug` in the URL, the page exposes `window.__nitro` (the game object and `telemetry()`) for the browser tests. Through `game.debug` it also offers test cheats: set the timer or energy, end the match, damage the player, give an ability, clear cooldowns.
+
+The game is offline, so this only affects the person using it. It must be removed or locked down before online multiplayer (Phase 5). The authoritative server will also ignore anything a client claims.
+
+## Asset licensing
+
+Every texture, model, sign and effect in the game is generated by code in this repository at runtime. These include canvas textures, procedural geometry and shaders. There are **no third-party art, model, texture, audio or font files**. Billboard brands such as VOLTWAVE are fictional.
+
+The UI uses the player's system fonts (Segoe UI, Helvetica Neue, Roboto, Arial).
+
+Third-party code libraries:
+
+| Package | Version | Licence |
+| --- | --- | --- |
+| three | 0.188.0 | MIT |
+| @dimforge/rapier3d-compat | 0.21.0 | Apache-2.0 |
+| react, react-dom | 19.3.1 | MIT |
+| zustand | 5.1.1 | MIT |
+| vite, @vitejs/plugin-react | 8.4.5, 6.4.0 | MIT (build only) |
+| vitest | 5.1.2 | MIT (tests only) |
+| @playwright/test | 1.66.1 | Apache-2.0 (tests only) |

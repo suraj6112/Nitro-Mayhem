@@ -1,0 +1,215 @@
+import * as THREE from 'three';
+import { ParticlePool } from './ParticlePool.js';
+import { SkidMarks } from './SkidMarks.js';
+
+const TIER_COLORS = [
+  [0.6, 0.9, 1.0],
+  [0.1, 0.9, 1.0],
+  [1.0, 0.5, 0.1],
+  [1.0, 0.2, 0.85],
+];
+
+export const MAX_KARTS = 8;
+// Karts further than this from the camera emit no tyre smoke, sparks or flames.
+const EMIT_DISTANCE = 75;
+
+/** Turns kart state and simulation events into smoke, sparks, flames and tyre marks, for every kart. */
+export class Effects {
+  constructor(scene, preset) {
+    this.scene = scene;
+    this.smoke = new ParticlePool(scene, { max: 700, name: 'smoke' });
+    this.sparks = new ParticlePool(scene, { max: 1200, additive: true, name: 'sparks' });
+    this.skids = new SkidMarks(scene, preset.skidSegments, MAX_KARTS * 4);
+    this.setPreset(preset);
+    this.emitters = new Map();
+    this.tmp = new THREE.Vector3();
+    this.fwd = new THREE.Vector3();
+  }
+
+  setPreset(preset) {
+    this.scale = preset.particleScale;
+    if (preset.skidSegments !== this.skids.max) {
+      this.skids.dispose();
+      this.skids = new SkidMarks(this.scene, preset.skidSegments, MAX_KARTS * 4);
+    }
+  }
+
+  emitterFor(vehicle) {
+    let e = this.emitters.get(vehicle.id);
+    if (!e) {
+      e = { smoke: [0, 0], drift: [0, 0], flame: [0, 0], status: [0] };
+      this.emitters.set(vehicle.id, e);
+    }
+    return e;
+  }
+
+  /** Breaks the tyre marks of one kart (after a teleport). */
+  resetTracks(slot) {
+    for (let i = 0; i < 4; i++) this.skids.tracks[slot * 4 + i] = null;
+  }
+
+  /** How many particles to emit this frame for a rate, carrying the fraction over. */
+  take(bucket, i, rate, dt) {
+    bucket[i] += rate * this.scale * dt;
+    const n = Math.floor(bucket[i]);
+    bucket[i] -= n;
+    return n;
+  }
+
+  /** karts: [{ vehicle, view, slot }], slot being a stable index below MAX_KARTS. */
+  update(dt, karts, camera, viewportHeight) {
+    if (dt > 0) {
+      for (const k of karts) this.updateKart(dt, k.vehicle, k.view, k.slot, camera);
+    }
+    this.smoke.update(dt, camera, viewportHeight);
+    this.sparks.update(dt, camera, viewportHeight);
+  }
+
+  updateKart(dt, vehicle, kartView, slot, camera) {
+    const base = slot * 4;
+    if (!vehicle.alive) {
+      this.resetTracks(slot);
+      return;
+    }
+    const p = vehicle.currPos;
+    const far = camera.position.distanceToSquared(this.tmp.set(p.x, p.y, p.z)) > EMIT_DISTANCE * EMIT_DISTANCE;
+    const rand = Math.random;
+    const lv = vehicle.body.linvel();
+    const slipping = vehicle.drifting || Math.abs(vehicle.lateralSpeed) > 4 || (vehicle.braking && Math.abs(vehicle.forwardSpeed) > 7);
+    const emit = this.emitterFor(vehicle);
+
+    vehicle.wheels.forEach((w, i) => {
+      const active = w.grounded && slipping && (i >= 2 || Math.abs(vehicle.lateralSpeed) > 6);
+      this.skids.add(base + i, w.contact, w.normal, active);
+    });
+    if (far) return;
+
+    // Rear wheels: smoke and drift-tier sparks
+    for (let k = 0; k < 2; k++) {
+      const w = vehicle.wheels[2 + k];
+      if (!w.grounded || !slipping) continue;
+      const c = w.contact;
+      const smokeCount = this.take(emit.smoke, k, vehicle.drifting ? 34 : 18, dt);
+      for (let n = 0; n < smokeCount; n++) {
+        this.smoke.spawn(c.x + (rand() - 0.5) * 0.3, c.y + 0.15, c.z + (rand() - 0.5) * 0.3,
+          lv.x * 0.25 + (rand() - 0.5) * 1.2, 0.6 + rand() * 0.8, lv.z * 0.25 + (rand() - 0.5) * 1.2,
+          { life: 0.9 + rand() * 0.5, size0: 0.5, size1: 2.4, r: 0.74, g: 0.78, b: 0.9, alpha: 0.34, drag: 1.8 });
+      }
+      if (vehicle.drifting && vehicle.driftTier > 0) {
+        const [r, g, b] = TIER_COLORS[vehicle.driftTier];
+        const sparkCount = this.take(emit.drift, k, 26 + vehicle.driftTier * 10, dt);
+        for (let n = 0; n < sparkCount; n++) {
+          this.sparks.spawn(c.x, c.y + 0.1, c.z,
+            -lv.x * 0.15 + (rand() - 0.5) * 3, 1.5 + rand() * 2.5, -lv.z * 0.15 + (rand() - 0.5) * 3,
+            { life: 0.25 + rand() * 0.2, size0: 0.22, size1: 0.05, r, g, b, alpha: 1, gravity: -14, drag: 1 });
+        }
+      }
+    }
+
+    // Exhaust flames while boosting
+    if (vehicle.boosting) {
+      this.fwd.set(0, 0, -1).applyQuaternion(kartView.root.quaternion);
+      const nitro = vehicle.nitroActive;
+      const ram = vehicle.fx.ram > 0;
+      for (let k = 0; k < 2; k++) {
+        kartView.exhaustWorld(k, this.tmp);
+        const count = this.take(emit.flame, k, ram ? 110 : 70, dt);
+        for (let n = 0; n < count; n++) {
+          const back = 3 + rand() * 3;
+          let look;
+          if (ram) look = { life: 0.26 + rand() * 0.12, size0: 0.8, size1: 0.12, r: 1, g: 0.42, b: 0.08, alpha: 0.95 };
+          else if (nitro) look = { life: 0.18 + rand() * 0.1, size0: 0.55, size1: 0.1, r: 0.45, g: 0.95, b: 1, alpha: 0.9 };
+          else look = { life: 0.15 + rand() * 0.1, size0: 0.5, size1: 0.1, r: 1, g: 0.6, b: 0.2, alpha: 0.9 };
+          this.sparks.spawn(this.tmp.x, this.tmp.y, this.tmp.z,
+            lv.x - this.fwd.x * back + (rand() - 0.5), lv.y + (rand() - 0.5), lv.z - this.fwd.z * back + (rand() - 0.5), look);
+        }
+      }
+    } else {
+      emit.flame[0] = 0;
+      emit.flame[1] = 0;
+    }
+
+    // Status sparks: electric slow (lime crackle) and scrambled steering (magenta swirl).
+    const fx = vehicle.fx;
+    if (fx.slow > 0 || fx.scramble > 0) {
+      const scrambled = fx.scramble > 0;
+      const count = this.take(emit.status, 0, 30, dt);
+      for (let n = 0; n < count; n++) {
+        const a = rand() * Math.PI * 2;
+        this.sparks.spawn(p.x + Math.cos(a) * 1.2, p.y + 0.2 + rand() * 0.8, p.z + Math.sin(a) * 1.2,
+          lv.x + (rand() - 0.5) * 2, 1 + rand() * 2, lv.z + (rand() - 0.5) * 2,
+          scrambled
+            ? { life: 0.3, size0: 0.3, size1: 0.05, r: 1, g: 0.2, b: 0.85, alpha: 1, drag: 2 }
+            : { life: 0.22, size0: 0.28, size1: 0.04, r: 0.75, g: 1, b: 0.25, alpha: 1, drag: 3 });
+      }
+    }
+  }
+
+  burst(pool, p, count, { speed = 6, up = 2, ...opts }) {
+    const n = Math.max(1, Math.round(count * this.scale));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = speed * (0.4 + Math.random() * 0.6);
+      pool.spawn(p.x, p.y, p.z, Math.cos(a) * s, up * (0.5 + Math.random()), Math.sin(a) * s, opts);
+    }
+  }
+
+  /** Effects for one simulation event. `vehicle` is the kart the event is about (when there is one). */
+  onEvent(e, vehicle, slot = 0) {
+    const p = vehicle ? vehicle.currPos : null;
+    if (!p && ['landed', 'boostPad', 'driftEnd', 'gate', 'recovered', 'respawned'].includes(e.type)) return;
+    switch (e.type) {
+      case 'impact': {
+        if (e.speed < 2.5) break;
+        const count = Math.min(40, 6 + e.speed * 2);
+        this.burst(this.sparks, e.point, count, {
+          speed: 3 + e.speed * 0.5, up: 3, life: 0.35, size0: 0.25, size1: 0.04, r: 1, g: 0.75, b: 0.35, gravity: -18, drag: 0.6,
+        });
+        break;
+      }
+      case 'landed':
+        this.burst(this.smoke, { x: p.x, y: p.y - 0.4, z: p.z }, 10 + e.airTime * 12, {
+          speed: 4, up: 0.6, life: 0.8, size0: 0.8, size1: 2.6, r: 0.7, g: 0.75, b: 0.9, alpha: 0.3, drag: 2.5,
+        });
+        break;
+      case 'boostPad':
+        this.burst(this.sparks, { x: p.x, y: p.y, z: p.z }, 18, {
+          speed: 5, up: 2, life: 0.4, size0: 0.35, size1: 0.05, r: 0.2, g: 0.95, b: 1, drag: 2,
+        });
+        break;
+      case 'driftEnd':
+        if (e.tier > 0) {
+          const [r, g, b] = TIER_COLORS[e.tier];
+          this.burst(this.sparks, { x: p.x, y: p.y, z: p.z }, 10 + e.tier * 10, {
+            speed: 6, up: 3, life: 0.45, size0: 0.4, size1: 0.05, r, g, b, gravity: -10, drag: 1.5,
+          });
+        }
+        break;
+      case 'gate':
+        this.burst(this.sparks, { x: p.x, y: p.y + 0.5, z: p.z }, 30, {
+          speed: 8, up: 4, life: 0.6, size0: 0.45, size1: 0.05, r: 0.7, g: 1, b: 0.3, drag: 2,
+        });
+        break;
+      case 'barrierBroken':
+        this.burst(this.sparks, { x: e.pos[0], y: 1, z: e.pos[2] }, 30, {
+          speed: 7, up: 5, life: 0.6, size0: 0.35, size1: 0.05, r: 0.2, g: 0.9, b: 1, gravity: -16, drag: 0.8,
+        });
+        break;
+      case 'recovered':
+      case 'respawned':
+        this.resetTracks(slot);
+        this.burst(this.sparks, { x: p.x, y: p.y, z: p.z }, 24, {
+          speed: 3, up: 3, life: 0.6, size0: 0.4, size1: 0.05, r: 0.3, g: 0.9, b: 1, drag: 1.5,
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  clear() {
+    this.smoke.clear();
+    this.sparks.clear();
+    this.skids.clear();
+  }
+}

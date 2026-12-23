@@ -1,0 +1,453 @@
+# Development log
+
+Last updated: 2026-12-23
+
+## Status
+
+| Phase | Scope | State |
+| --- | --- | --- |
+| 1. Driving Prototype | Project setup, one kart, one arena, driving, drifting, camera, collisions, ramps, boost pads | **Done and tested** |
+| 2. Offline Combat | Seven bots, abilities, drift energy, health and destruction, scoring, a full three-minute match | **Done and tested** |
+| 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | Not started |
+| 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | Not started |
+| 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | Not started |
+| 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | Not started |
+| 7. Production Readiness | Performance, bug fixing, portal SDK, production builds, backend deployment docs, store metadata | Not started |
+
+## Phase 1: completed features
+
+**Project**
+- npm workspaces monorepo:
+  - `shared/` holds the simulation and runs in Node and the browser.
+  - `client/` holds the game (Vite, Three.js, React, Zustand).
+  - `e2e/` and `docs/` hold browser tests and architecture notes.
+
+**Kart: the Phantom**
+- Original procedural model: extruded hull, wings, side pods, exhausts, a small robot driver, lathe-turned wheels and underglow.
+- Animated parts:
+  - Wheels spin and steer, and counter-steer while drifting.
+  - Suspension travels with the ground.
+  - The body rolls and pitches.
+  - A small hop starts each drift.
+  - Brake and tail lights, and exhaust colour that changes with nitro and boost.
+
+**Handling** (`shared/src/vehicle/VehicleSim.js`)
+- Raycast suspension with spring-damper wheels.
+- Acceleration curve, braking and reverse, and coasting drag.
+- Steering that is sharper at medium speed than at top speed, plus a slow pivot when stalled against a wall.
+- Drifting on Space while steering:
+  - Slip angle of about 29° at full lock.
+  - Counter-steer widens the line.
+  - Three charge tiers. Each pays out a speed boost, nitro and points.
+  - Chained drifts build a combo up to 3×. A side hit into a wall breaks the combo.
+- Nitro meter:
+  - Fills slowly over time, from drift payouts and from energy gates.
+  - Shift burns it for extra acceleration and a higher top speed.
+- Air control:
+  - The kart self-levels and can steer a little in the air.
+  - A "BIG AIR" toast appears for long jumps.
+- Recovery:
+  - Automatic flip recovery after 1.3 s upside down.
+  - R recovers manually when slow.
+  - Falling below the kill plane respawns the kart.
+
+**Arena: Neon Circuit** (`shared/src/config/arenas/neonCircuit.js`)
+- 160 m square arena with chamfered corners and a raised central plaza. The plaza has ramps, kickers and a core tower.
+- Two elevated skyways with ramps and kickers.
+- Field kickers, pylons and light posts.
+- Hazards and pickups:
+  - Two sliding blocks and two rotating sweeper arms.
+  - Four breakable barrier walls that reset after 10 s.
+  - Eight boost pads.
+  - Six energy gates that refill nitro.
+- City backdrop: skyline, billboards with fictional brands, neon arches and a starfield. Every texture is generated in code.
+
+**Camera**
+- The chase camera blends the kart's heading with its direction of travel. It follows the direction of travel more closely while drifting.
+- It pulls in when a wall is in the way.
+- Field of view widens with speed and boost.
+- Trauma shake on impacts and landings, which players can turn off.
+- The title screen uses a slow orbit.
+
+**Effects**
+- Tyre smoke, skid marks, drift sparks coloured by tier, and exhaust flames.
+- Bursts for impacts, landings, pads, gates, barrier smashes and respawns.
+
+**UI**
+- Title screen with one-click DRIVE, a settings panel and a controls card.
+- HUD:
+  - Speedometer and segmented nitro meter.
+  - Drift tier and combo meter.
+  - Event toasts.
+  - Recover hint and pause button.
+  - Controls help card that hides after 9 s.
+- Pause menu: Resume, Restart, Quit to title, settings and controls.
+- Settings persist in LocalStorage:
+  - Graphics: Low, Medium or High.
+  - Camera shake.
+  - Show FPS.
+- Error screens explain the cause and offer Reload. There are separate messages for:
+  - Startup failure.
+  - WebGL unavailable.
+  - Graphics context lost and not restored.
+
+**Input**
+- Keyboard: read by physical key position. Held keys are released when the window loses focus or the tab is hidden.
+- Gamepad: standard mapping.
+- Touch:
+  - Steering pad on the left half of the screen.
+  - GAS, BRAKE, DRIFT and NITRO buttons that work with several fingers at once.
+  - A RECOVER button appears when the kart is flipped.
+- The game auto-pauses when the tab is hidden.
+
+**Rendering**
+- Three.js with ACES tone mapping, shadows that follow the kart, and bloom.
+- Reflections are applied per material.
+- Merged static geometry and instanced barrier blocks.
+- Three graphics presets, with dynamic resolution on all of them.
+
+**Robustness**
+- Fixed 60 Hz deterministic simulation with interpolated rendering.
+- Recovers from a WebGL context loss:
+  - The game pauses and shows a "Restoring graphics" overlay.
+  - After the restore it rebuilds post-processing, shadow maps and the environment map.
+  - If the context never returns within 10 s, it shows a reload screen.
+
+## Phase 2: completed features
+
+**Bot Battle match** (`shared/src/match/`, `shared/src/config/match.js`)
+- The player plus seven bots. The bots are picked at random from a roster of ten original robots (Rivet, Glitch, Sprocket, Volt-9, Torque, Pixel, Nova, Cog, Fuse, Ziggy), each with its own paint and spawn.
+- Timing:
+  - A 3-second countdown with every kart held still.
+  - A 3-minute timer; the last 10 seconds are announced.
+  - At the end, a FINISH banner, then the results screen 2.6 s later.
+- Karts coast on after the final whistle, but nothing they hit counts any more.
+- Scoring:
+  - 100 points per elimination, 40 per assist.
+  - Standings sort by score, then eliminations, then fewest deaths, then damage.
+  - Kill streaks show banners, from DOUBLE TAKEDOWN up to MAYHEM MACHINE.
+- `MatchSession` bundles the simulation, the match rules and the bots. It runs headless in Node, so the unit tests play whole matches, and the Phase 5 server can run the same code.
+- All randomness comes from one seed, so the same seed replays the same match.
+
+**Health, damage and destruction** (`shared/src/combat/CombatSystem.js`, `shared/src/config/combat.js`)
+- Health:
+  - 100 health per kart.
+  - After 6 s without taking damage, a kart repairs 5 health per second.
+- Ramming:
+  - Damage grows with closing speed above 7 m/s, up to 22 per hit.
+  - The kart that did the ramming takes a quarter of that.
+  - Nose-first hits do 20 % more.
+- Moving hazards (sliders, sweepers) do damage.
+- Credit for kills and assists:
+  - A kart that dies to a hazard or a fall is credited to whoever last hit it within 6 s.
+  - Dealing 15 or more damage within 6 s of a kill earns an assist.
+- Destruction:
+  - The kart breaks into fragments in its own paint, with sparks, smoke and an energy explosion.
+  - The wreck leaves the physics world.
+- Respawn:
+  - After 3 s, at a spawn at least 22 m from live enemies when one is free.
+  - 3 s of spawn protection, shown as a bubble.
+  - Attacking ends the protection early, so it cannot be used to camp a spawn.
+- Free Drive turns combat off; a fall respawns at once.
+
+**Abilities** (`shared/src/combat/AbilitySystem.js`, `shared/src/config/abilities.js`)
+
+| Ability | Cost | Cooldown | Effect | Counter |
+| --- | --- | --- | --- | --- |
+| Plasma Orb | 20 | 4 s | Slow orb (30 m/s, 3 s life) that homes gently and bursts for 26 damage | Steer away; Energy Shield blocks it; Phase Shift passes through |
+| Shockwave | 30 | 7 s | 12 m ring that shoves karts away; 18 to 6 damage by distance | Keep your distance; Energy Shield absorbs it |
+| Magnetic Pulse | 30 | 9 s | Pulls karts within 15 m in and scrambles their steering; 8 damage | Leave the radius; shielded or phased karts are immune |
+| Gravity Flip | 35 | 10 s | Launches karts within 11 m into the air, where they cannot steer; 12 damage | Short range; karts self-level and land on their wheels |
+| Nitro Ram | 25 | 9 s | 2.6 s of overdrive: 1.6× speed, 1.7× ram damage, immune to ram damage | Sidestep the straight line; Energy Shield |
+| Electric Trail | 25 | 11 s | A 4 s trail that slows karts to 55 % for 1.5 s and zaps them for 5 | Drive around it or jump over it |
+| Phase Shift | 25 | 12 s | 2.5 s passing through karts, barriers and hazards, untouchable | Short; a phased kart cannot attack |
+| Energy Shield | 25 | 12 s | 4.5 s bubble that absorbs 45 damage and blocks pulls, slows and launches | Breaks after 45; does not stop knockback |
+
+- Loadout:
+  - Three slots.
+  - Every kart starts with the Plasma Orb and one random ability.
+  - Six ability pods in the arena add another; each respawns after 12 s.
+  - Picking up an ability you already have refunds 20 energy instead.
+- A refused ability says why: not enough energy, still cooling down, or phased. The HUD slot shakes.
+- Ability buttons are edge-triggered inside the simulation, so holding E fires once.
+
+**Drift energy** (EN bar, 0 to 100, starting at 50)
+- Released drifts pay 10, 20 or 32 by tier, multiplied by the combo.
+- Clean landings after at least 0.6 s in the air pay 6 plus 10 per second of air time, up to 24.
+- Energy gates pay 20.
+- Energy capsules pay 20. There are 22 in the arena, and each respawns after 8 s.
+- Near misses:
+  - An orb passing close by pays 7.
+  - Passing an enemy within 3.2 m at 14 m/s or more pays 6.
+  - Near-miss rewards have a 2 s cooldown.
+- A sideways wall hit breaks the drift combo, as in Phase 1.
+
+**Bots** (`shared/src/bots/`, `shared/src/config/bots.js`)
+- Bots only produce input, exactly like the player, so they follow every rule the player does.
+- Navigation graph:
+  - Built from the arena's navigation data and checked against the real colliders.
+  - A* routes that use ramps, jumps and drops between levels.
+  - Routes detour around the sweeper hazards when the detour is short.
+- Brain layers:
+  - `decide()`: a state machine (roam, hunt, attack, flee) that runs at the bot's reaction rate.
+  - `steer()`: pure pursuit with wall feelers, drifting and nitro.
+  - `unstick()`: backs out of walls and recovers a flipped kart.
+- Difficulty (Easy, Normal, Hard):
+  - Reaction time: 0.75, 0.4 or 0.2 s.
+  - It also sets steering accuracy, aim error, how often a bot takes a chance to use an ability, drift skill, target lead and awareness range.
+- Six personalities:
+
+  | Personality | What it does |
+  | --- | --- |
+  | Brawler | Rams |
+  | Hunter | Picks on hurt karts |
+  | Collector | Goes for pickups |
+  | Stuntman | Takes jumps and gates |
+  | Trickster | A bit of everything |
+  | Tank | Rarely flees |
+
+- Target choice:
+  - Each bot scores every enemy by distance, health, its own personality and who last hit it.
+  - It avoids piling onto a kart that two others are already fighting, so bots fight each other and do not all chase the player.
+  - It ignores karts with spawn protection.
+- A **BOT** tag shows on every nameplate, the scoreboard, the kill feed and the results.
+
+**Combat visuals** (`client/src/effects/CombatView.js`, `client/src/vehicles/KartView.js`)
+- Ability effects:
+  - Plasma orbs with a soft halo and a spark trail.
+  - Shockwave, pulse and flip rings, each with a slim light column.
+  - A soft-edged electric trail beam.
+  - A Fresnel shield bubble.
+  - A see-through ghost material for Phase Shift.
+- Kart explosions: 16 instanced fragments per kart that fall and bounce, plus sparks and smoke.
+- Pickups: spinning capsules with halo rings, and boxed ability pods. Both pop back in when they respawn.
+- Nameplates over each kart, from DOM labels: name, BOT tag and health bar.
+- Floating damage numbers. Your own hits are larger, and shield-absorbed damage shows in blue.
+- Death camera: rises over the wreck, then turns to watch the kart that destroyed you.
+
+**HUD and results** (`client/src/ui/`)
+- Match information:
+  - Match timer.
+  - Live scoreboard for all eight drivers.
+  - Kill feed with the cause of each kill.
+  - Minimap with kart arrows and ability pods.
+  - A "BOT BATTLE · NORMAL" mode chip.
+- Your kart:
+  - Health and energy bars, with a mark showing the selected ability's cost.
+  - Status chips: shield, protected, phased, Nitro Ram, trail, slowed, scrambled.
+  - Ability bar with a cooldown sweep. Slots can be clicked or tapped.
+- Hit and damage feedback:
+  - A hit marker.
+  - Arrows showing which direction damage came from.
+  - A red vignette at low health.
+- Banners and overlays:
+  - Countdown and GO.
+  - Streak and final-countdown banners.
+  - A death overlay with the respawn countdown.
+- The results screen:
+  - Shows "Victory!" or "Match over" and your place.
+  - Lists rank, score, eliminations, deaths, assists, damage and drift points for every driver.
+  - Has Play again and Main menu.
+  - There are no XP, coins or other buttons that would not work yet.
+
+**Input and menus**
+- Ability keys:
+  - Keyboard: E or Enter uses the ability, Q cycles, 1, 2 and 3 select a slot.
+  - Gamepad: B uses, LB cycles.
+- Touch:
+  - Ability and cycle buttons appear in Bot Battle.
+  - The steering zone narrows to 40 % of the screen so the thumb buttons fit.
+- Title screen:
+  - PLAY starts Bot Battle at the chosen difficulty, which is saved with the settings.
+  - A Free Drive button.
+  - Settings.
+- The pause menu restarts the match and lists your abilities with their counters.
+
+## Decisions and deviations from the spec
+
+- **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
+- **All art is procedural code.** There are no downloaded models, textures or fonts. This keeps the download at about 1.9 MB and avoids licensing risk.
+- **The simulation lives in `shared/`.** It has no browser dependencies, so the Phase 5 server can run the same physics authoritatively.
+- **The same game as Smash Karts in genre only.** Names, karts, characters, arenas and visual style are original.
+- **No audio yet.** The spec's audio section is planned for Phase 3, together with the other polish. Phase 2 has no sound.
+- **One kart class.** Only the Phantom exists until Phase 6, so bots differ by paint, personality and difficulty, not by vehicle.
+- **Health repairs out of combat.** After 6 s without damage a kart repairs 5 health per second. This is an addition to the spec; it keeps matches moving.
+- **Nothing counts after the final whistle.** Karts may still coast and collide, but damage, eliminations and scoring stop when the timer ends.
+- **Enter also uses an ability.** It is an extra key beside E, for players who prefer the right hand.
+
+## Pending
+
+Follow-ups:
+- Test on real phones and on mid-range PCs. Everything so far was measured on one low-end desktop GPU and in mobile emulation.
+- Key rebinding UI. Bindings currently live in `client/src/config/controls.js`.
+- Read the game portal's current developer documentation before Phase 7 SDK work. It has not been read yet.
+- Put the project under version control. The folder is not a git repository.
+- Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
+
+Next phase: Phase 3, Visual Polish, including audio (see the Status table). It does not start until it is confirmed.
+
+## Known issues
+
+1. **60 FPS desktop target not reached on the development machine at High or Medium.**
+   - That machine has an NVIDIA GeForce GT 610 from 2012.
+   - In an eight-kart bot battle, Low reaches 60 FPS, Medium 42–48 and High 35–37.
+   - Typical player hardware has not been measured yet.
+2. **Short frame-rate dip at the start of a match on weak GPUs.**
+   - For about 2 s the game runs at 20–30 FPS while dynamic resolution steps down to what the GPU can handle.
+   - Before a fix in this phase it took about 4 s.
+3. **Mobile performance is unverified.** Layout and touch input were tested in Pixel 7 emulation running on the desktop GPU, not on a phone.
+4. **The development machine sometimes loses the WebGL context in tests.** The cause is not proven.
+   - **Phase 1:** one run lost the context in three tests, while the machine was under heavy outside load. Windows logged 41 NVIDIA driver "Graphics Exception" events (`nvlddmkm`, event 13).
+   - **Phase 2:** two back-to-back runs lost it in 5 of 40 tests. No driver event was logged this time.
+   - **Ruled out:**
+     - Heat: the GPU stayed at 54–70 °C in a following run, which passed.
+     - The new resolution stepping: 150 rapid resolution changes in a bot battle did not lose the context.
+   - **What the game does:** each time, it paused and showed its "Restoring graphics" overlay as designed. The failing tests caught the console warnings and the paused state.
+   - The test browser starts with Chrome's flag that stops it blocking WebGL after a GPU reset.
+5. **Harmless console warnings after a context restore.** Once the WebGL context has been restored, the first graphics-preset change logs about 11 "object does not belong to this context" warnings. They come from dispose listeners inside three.js and have no visual or memory effect.
+6. **No sound yet.** Audio is planned for Phase 3.
+7. **Balance is untested with real players.** Abilities, damage and bots were tuned with unit tests and scripted browser input only. Real playtests are needed, especially for Easy, which should be easy for a new player.
+8. **Windows Sticky Keys.** Tapping Shift (nitro) five times opens the Windows Sticky Keys prompt. Holding Shift does not. Rebinding (pending) would let players choose another key.
+9. **Large physics download.** Rapier's compat build inlines its WebAssembly: 1.67 MB gzipped of the 1.96 MB total. The non-compat build with a separate `.wasm` file would save roughly 1 MB, but it needs a Vite WebAssembly plugin.
+10. **Head-on wall crashes stop the kart dead.** Full-speed head-on hits stop the kart instead of bouncing it. This was not changed in Phase 2.
+11. **Touch-screen laptops start on Medium.** Touch detection treats them like tablets. Players can change the preset.
+12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Damage from the cheat shows as "Test" in the kill feed. The game is offline, so this only affects the person using it. Remove it or lock it down before Phase 5 multiplayer.
+13. **Playwright browser mismatch.** Playwright 1.66 expects Chromium build 1260, which is not installed on the development machine. The tests ran on the cached build 1228 through the config's fallback. `npx playwright install chromium` fixes this.
+
+## Test results (2026-12-23)
+
+Environment:
+- Windows 11, Node 22.19.
+- Headless Chromium build 1228 with ANGLE D3D11.
+- NVIDIA GeForce GT 610.
+
+**Unit tests:** `npm test` passes all 71 tests in 4 files in about 15 s.
+
+- `vehicle.test.js` (29, from Phase 1):
+  - Suspension, engine, steering.
+  - Drifting and combos, nitro and boost pads.
+  - Jumps through gates, no tunnelling, recovery and respawn.
+  - Barriers, determinism, Neon Circuit spawns, step speed, input sanitizing.
+- `combat.test.js` (26):
+  - Every ability does what its description says. Each one is checked against a real target kart, with energy cost, cooldown and the reason a refused ability gives.
+  - Ramming hurts the victim more than the attacker.
+  - Destruction, respawn away from enemies, spawn protection ending on attack, kill and assist credit for falls, health regeneration.
+  - Free Drive takes no damage.
+  - Energy from drifts, gates, capsules, pods and near misses.
+- `match.test.js` (5):
+  - Seven named, tagged bots on separate spawns.
+  - The countdown locks input.
+  - Elimination and assist scoring.
+  - The timer ends the match and stops damage.
+  - Free Drive has no timer, bots or damage.
+- `bots.test.js` (11):
+  - Navigation graph checks: nodes on real surfaces, clear of walls, every level connected, ramps and drops used correctly, sweepers avoided.
+  - A bot drives from a far corner up onto a skyway.
+  - Full three-minute headless matches at every difficulty:
+    - Every match has eliminations and no stuck bots.
+    - Harder bots fight harder.
+    - Bots use most of the ability set.
+    - Results rank correctly and add up.
+  - The same seed replays the same match.
+
+**Browser tests:** `npm run test:e2e` runs 20 tests in about 2.1 minutes. The final code ran the full suite four times:
+- Two runs passed all 20.
+- Two runs, back to back, had 2 and 3 failures. In every one of them Chrome lost the WebGL context during the test; see known issue 4.
+
+| Project | Test |
+| --- | --- |
+| desktop | Title screen shows the menu over the live arena, with no console errors or warnings |
+| desktop | Drives, uses nitro, steers and brakes with the keyboard |
+| desktop | A held drift charges tiers and pays out on release |
+| desktop | The skyway ramp launches the kart through its energy gate |
+| desktop | Pause menu freezes the game and every button works |
+| desktop | Held keys are released when the window loses focus |
+| desktop | Settings are saved and restored after a reload |
+| desktop | The canvas follows window resizes |
+| desktop | Every graphics preset renders a bot battle (prints performance) |
+| desktop | Recovers when the GPU drops the WebGL context |
+| desktop | Offers a reload when the WebGL context never comes back |
+| desktop | Bot battle: countdown, tagged bots, abilities that hit and hurt |
+| desktop | A wrecked kart shows the death camera, then respawns protected |
+| desktop | The match ends on time, shows results, and Play Again starts a fresh match |
+| desktop | The bot difficulty is chosen on the title and kept |
+| desktop | A gamepad fires abilities with B and cycles them with LB |
+| mobile | Title screen fits a landscape phone |
+| mobile | Touch controls drive and steer with several fingers at once |
+| mobile | Pause button and menu work by touch |
+| mobile | Touch bot battle: ability and cycle buttons work, and the HUD stays clear of thumbs and of itself |
+
+Every screenshot the tests take is checked against a minimum brightness, contrast and colour count, so a black or blank canvas fails. The screenshots are saved in `e2e/screenshots/`.
+
+Screenshots were also taken by hand and inspected during development:
+- Title and countdown.
+- Every ability effect.
+- Death camera and respawn bubble.
+- FINISH banner and results.
+- The touch HUD.
+
+**Full match in a real browser:** a scripted player drove a complete three-minute Bot Battle on High.
+- The match ended on time and the results screen appeared.
+- 27 eliminations and 27 deaths in total, and every score equalled 100 × eliminations + 40 × assists.
+- Every bot scored.
+- Median 44 FPS.
+- No console errors or warnings.
+
+**Performance** in an eight-kart bot battle at 1280×720 on the GT 610. The ranges cover six runs; draw calls and triangles vary with the effects on screen.
+
+| Preset | FPS | Render scale settled at | Draw calls | Triangles |
+| --- | --- | --- | --- | --- |
+| High | 35–37 | 0.75 (its minimum) | 135–174 | 38k–45k |
+| Medium | 42–48 | 0.70 (its minimum) | 72–178 | 28k–46k |
+| Low | 60 (display cap) | 0.90–1.00 | 47–135 | 25k–31k |
+
+Phase 1, with one kart: High 42, Medium 48–50, Low 60.
+
+**Build:** `npm run build` produces 1.96 MB gzipped in total:
+
+| Chunk | Gzipped |
+| --- | --- |
+| Rapier physics | 1.67 MB |
+| Three.js | 152 KB |
+| React | 68 KB |
+| Game code | 64 KB |
+| CSS | 8 KB |
+
+The 10 MB target for the initial download is met.
+
+### Bugs found and fixed during Phase 2 testing
+
+- **Kills counted after the final whistle.** Karts coasting after time ran out could still wreck each other: the kill feed showed one, though it was not scored. Combat now switches off when the match ends, and a unit test checks it.
+- **A nameplate stuck in the top-left corner.** Nameplates now stay hidden until they are first placed.
+- **Startup crash after a rewrite of `Game.js`.** Three methods (`applySettings`, `onGraphicsLost`, `onGraphicsRestored`) had been lost. They were restored, and every method call in the main client files was checked against a definition.
+- **The controls card on the title screen overflowed.** It now flows into more columns.
+- **Phone layout overlaps:**
+  - The health and energy bars covered the rank line.
+  - The nitro meter sat over the minimap.
+  - The results table needed scrolling.
+  - The steering zone covered ability slot 1.
+  - The GO banner covered the HUD.
+- **Effects too bright:**
+  - The electric trail glared when it passed under the camera.
+  - The Gravity Flip column washed the screen purple.
+  - Rings were too bright.
+  - The orb halo looked faceted.
+- **A bot painted like the player.** Fuse's orange was easy to mistake for the player's orange; it is violet now.
+- **Slow resolution settling at match start.** Dynamic resolution now steps down after 0.5 s instead of 1.5 s when the frame rate is under about 36 FPS. Settling went from about 4 s to about 2 s.
+- **Flaky gamepad test.** The test released and pressed a button again within one frame, so the game never saw the release. It now waits between the two.
+
+### Bugs found and fixed during Phase 1 testing
+
+- **Medium bloom ignored its half-resolution setting.** `UnrealBloomPass` only sizes itself from `setSize`, not from `resolution`. Medium went from 29 to about 50 FPS after the fix.
+- **WebGL context restore left reflections broken.** The environment map was not regenerated, and resizing logged dozens of WebGL warnings.
+- **Steering cut out on touch.** A second finger lifting inside the steering pad cancelled the steering finger.
+- **Phone layout overlaps.** On landscape phones the nitro meter sat under the NITRO button, and the tagline overlapped the logo.
+- **Drift spun too far.** The kart turned about 224° in 1.5 s and was retuned.
+- **Stuck against pylons.** A kart pressed against a pylon could not turn away.
+- **Reported speed jittered at rest.** Speed is now measured on the ground plane only.
+- **Rendering problems:**
+  - Billboards faced the wrong way.
+  - Body roll and pitch had the wrong sign.
+  - Floors were washed out by the global environment map.
+  - Draw calls were counted wrong because of the renderer's info auto-reset.
+  - Three.js showed a deprecation warning for its soft shadow map.

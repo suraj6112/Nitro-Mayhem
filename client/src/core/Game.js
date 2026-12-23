@@ -1,0 +1,721 @@
+import * as THREE from 'three';
+import {
+  ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
+  createInput, math,
+} from '@nitro/shared';
+import { ArenaView } from '../arenas/ArenaView.js';
+import { ChaseCamera } from '../camera/ChaseCamera.js';
+import { DEFAULT_KEY_BINDINGS } from '../config/controls.js';
+import { GRAPHICS_PRESETS } from '../config/graphics.js';
+import { InputManager } from '../controls/InputManager.js';
+import { CombatView } from '../effects/CombatView.js';
+import { Effects } from '../effects/Effects.js';
+import { GameRenderer } from '../rendering/GameRenderer.js';
+import { Minimap } from '../ui/Minimap.js';
+import { WorldLabels } from '../ui/WorldLabels.js';
+import { useGameStore } from '../ui/store.js';
+import { KartView } from '../vehicles/KartView.js';
+import { FixedLoop } from './FixedLoop.js';
+
+const HUD_INTERVAL = 1 / 20;
+const MINIMAP_INTERVAL = 1 / 12;
+// Seconds the FINISH banner shows before the results screen.
+const RESULTS_DELAY = 2.6;
+const TIER_TONES = ['cyan', 'cyan', 'orange', 'magenta'];
+const STREAK_TEXT = { 2: 'DOUBLE TAKEDOWN', 3: 'TRIPLE TAKEDOWN', 4: 'UNSTOPPABLE', 5: 'MAYHEM MACHINE' };
+const DENIED_TEXT = {
+  energy: 'NOT ENOUGH ENERGY',
+  cooldown: 'RECHARGING',
+  phased: 'PHASED: NO ATTACKS',
+  locked: null,
+  unavailable: null,
+};
+const STATUS_TOAST = {
+  scramble: { text: 'STEERING SCRAMBLED', tone: 'magenta' },
+  slow: { text: 'SLOWED', tone: 'lime' },
+  launched: { text: 'LAUNCHED!', tone: 'violet' },
+};
+
+const randomSeed = () => (Math.floor(Math.random() * 0x7ffffffe) + 1) >>> 0;
+
+/**
+ * Wires the match session (simulation, rules, bots), rendering, input, camera,
+ * effects and UI together. The title screen runs a Free Drive session in the
+ * background; Bot Battle and Free Drive each get a fresh session when they start.
+ */
+export class Game {
+  constructor(container) {
+    this.container = container;
+    this.store = useGameStore;
+    this.input = new InputManager(DEFAULT_KEY_BINDINGS);
+    this.driverInput = createInput();
+    this.idleInput = createInput();
+    this.session = null;
+    this.views = new Map(); // id → { vehicle, view, slot, participant }
+    this.kartList = [];
+    this.pending = null;
+    this.hudTimer = 0;
+    this.minimapTimer = 0;
+    this.fpsFrames = 0;
+    this.fpsTime = 0;
+    this.helpTimer = 0;
+    this.restoreTimer = 0;
+    this.resultsTimer = 0;
+    this.deniedTimer = 0;
+    this.camDir = new THREE.Vector3();
+    this.paintOf = (id) => this.views.get(id)?.participant.paint ?? '#ffffff';
+    // How long to wait for the browser to restore a lost WebGL context before giving up.
+    this.restoreTimeoutMs = 10_000;
+  }
+
+  get sim() {
+    return this.session?.sim ?? null;
+  }
+
+  get player() {
+    return this.session?.player ?? null;
+  }
+
+  get match() {
+    return this.session?.match ?? null;
+  }
+
+  get kartView() {
+    return this.views.get(PLAYER_ID)?.view ?? null;
+  }
+
+  async init() {
+    const store = this.store.getState();
+    store.setLoading(0.1);
+    this.renderer = new GameRenderer(this.container, store.settings.graphics);
+    this.renderer.onContextLost = () => this.onGraphicsLost();
+    this.renderer.onContextRestored = () => this.onGraphicsRestored();
+    store.setLoading(0.25);
+    await nextFrame();
+    this.arenaView = new ArenaView(NEON_CIRCUIT, this.renderer);
+    store.setLoading(0.5);
+    await nextFrame();
+    this.effects = new Effects(this.renderer.scene, this.renderer.preset);
+    this.combatView = new CombatView(this.renderer.scene, this.effects);
+    this.labels = new WorldLabels(this.container);
+    this.minimap = new Minimap(NEON_CIRCUIT);
+    this.camera = new ChaseCamera(this.renderer.camera, null);
+    this.camera.shakeEnabled = store.settings.cameraShake;
+    await this.loadSession('freeDrive');
+    store.setLoading(0.85);
+    this.camera.setMode('orbit');
+
+    this.unsubscribe = this.store.subscribe((state, prev) => {
+      if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
+    });
+    this.onVisibility = () => {
+      if (document.hidden && this.store.getState().screen === 'playing') this.pause();
+    };
+    document.addEventListener('visibilitychange', this.onVisibility);
+
+    this.loop = new FixedLoop({ step: () => this.step(), render: (a, dt) => this.render(a, dt), dt: SIM_DT });
+    this.loop.start();
+    store.setLoading(1);
+    store.setScreen('title');
+  }
+
+  /** The GPU dropped the WebGL context: stop drawing, pause, and wait for the browser to restore it. */
+  onGraphicsLost() {
+    const ui = this.store.getState();
+    if (ui.screen === 'playing') this.pause();
+    ui.setGraphicsLost(true);
+    clearTimeout(this.restoreTimer);
+    this.restoreTimer = setTimeout(() => {
+      if (this.renderer.contextLost) {
+        this.store.getState().setError('The WebGL context was lost and not restored.', 'gpu-lost');
+      }
+    }, this.restoreTimeoutMs);
+  }
+
+  onGraphicsRestored() {
+    clearTimeout(this.restoreTimer);
+    this.store.getState().setGraphicsLost(false);
+  }
+
+  applySettings(settings, prev) {
+    if (settings.graphics !== prev.graphics) {
+      this.renderer.setPreset(settings.graphics);
+      this.effects.setPreset(GRAPHICS_PRESETS[settings.graphics]);
+    }
+    this.camera.shakeEnabled = settings.cameraShake;
+  }
+
+  // --------------------------------------------------------------- sessions
+
+  /** Builds a new session and swaps it in whole: the old one keeps running until the new one is ready. */
+  async loadSession(mode, difficulty = DEFAULT_BOT_DIFFICULTY) {
+    const session = await MatchSession.create({ arena: NEON_CIRCUIT, mode, seed: randomSeed(), difficulty, playerName: 'You' });
+    this.swapSession(session);
+    return session;
+  }
+
+  swapSession(session) {
+    const old = this.session;
+    for (const { view } of this.views.values()) view.dispose();
+    this.views.clear();
+    this.kartList = [];
+    this.session = session;
+    session.participants.forEach((participant, slot) => {
+      const vehicle = session.sim.vehicleById(participant.id);
+      const view = new KartView(vehicle, this.renderer.scene, { paint: participant.paint, envMap: this.renderer.envMap });
+      const entry = { vehicle, view, slot, participant };
+      this.views.set(participant.id, entry);
+      this.kartList.push(entry);
+    });
+    old?.dispose();
+    const combat = session.mode.bots > 0;
+    this.camera.setSim(session.sim);
+    this.combatView.setSim(session.sim);
+    this.labels.setParticipants(session.participants, PLAYER_ID);
+    this.labels.clearDamage();
+    this.labelsWanted = combat;
+    this.arenaView.invalidateBarriers();
+    this.effects.clear();
+    this.resultsTimer = 0;
+    this.store.getState().setMatchInfo({
+      mode: session.mode.id,
+      name: session.mode.name,
+      difficulty: session.difficulty,
+      combat,
+    });
+  }
+
+  /** Runs one session change at a time; extra clicks while one is loading are ignored. */
+  runPending(task) {
+    if (this.pending) return this.pending;
+    const ui = this.store.getState();
+    ui.setBusy(true);
+    this.pending = (async () => {
+      try {
+        await nextFrame();
+        await task();
+      } catch (err) {
+        console.error(err);
+        this.store.getState().setError(err?.message || String(err), 'startup');
+      }
+    })().finally(() => {
+      this.pending = null;
+      this.store.getState().setBusy(false);
+    });
+    return this.pending;
+  }
+
+  /** One click from the title (or results) straight into a Bot Battle. */
+  startBotBattle(difficulty = this.store.getState().settings.botDifficulty) {
+    return this.runPending(async () => {
+      await this.loadSession('botBattle', difficulty);
+      this.enterPlay();
+    });
+  }
+
+  startFreeDrive() {
+    if (this.session?.mode.id === 'freeDrive' && !this.pending) {
+      this.player.reset();
+      this.effects.clear();
+      this.enterPlay();
+      return Promise.resolve();
+    }
+    return this.runPending(async () => {
+      await this.loadSession('freeDrive');
+      this.enterPlay();
+    });
+  }
+
+  enterPlay() {
+    const ui = this.store.getState();
+    this.camera.setMode('chase');
+    this.camera.snap(this.kartView, this.player);
+    this.input.clear();
+    this.input.setCapturing(true);
+    this.helpTimer = 0;
+    ui.setShowHelp(true);
+    ui.setHud(this.hudState());
+    ui.setScreen('playing');
+    this.drawMinimap();
+  }
+
+  pause() {
+    if (this.store.getState().screen !== 'playing') return;
+    this.input.clear();
+    this.input.setCapturing(false);
+    this.store.getState().setScreen('paused');
+  }
+
+  resume() {
+    if (this.store.getState().screen !== 'paused') return;
+    this.input.clear();
+    this.input.setCapturing(true);
+    this.store.getState().setScreen('playing');
+  }
+
+  restart() {
+    if (this.session?.mode.id === 'botBattle') return this.startBotBattle(this.session.difficulty);
+    return this.startFreeDrive();
+  }
+
+  playAgain() {
+    return this.startBotBattle(this.session?.difficulty ?? this.store.getState().settings.botDifficulty);
+  }
+
+  quitToTitle() {
+    this.input.clear();
+    this.input.setCapturing(false);
+    const toTitle = () => {
+      this.camera.setMode('orbit');
+      this.store.getState().setHud(this.hudState());
+      this.store.getState().setScreen('title');
+    };
+    if (this.session?.mode.id === 'freeDrive' && !this.pending) {
+      this.player.reset();
+      this.effects.clear();
+      toTitle();
+      return Promise.resolve();
+    }
+    return this.runPending(async () => {
+      await this.loadSession('freeDrive');
+      toTitle();
+    });
+  }
+
+  showResults() {
+    this.input.clear();
+    this.input.setCapturing(false);
+    this.camera.setMode('orbit');
+    this.store.getState().setScreen('results');
+  }
+
+  // ------------------------------------------------------------ simulation
+
+  step() {
+    const session = this.session;
+    if (!session) return;
+    const screen = this.store.getState().screen;
+    if (screen === 'paused') return;
+    const input = screen === 'playing' ? this.input.sample(this.driverInput) : this.idleInput;
+    session.step(input);
+    const events = session.sim.events;
+    for (let i = 0; i < events.length; i++) this.handleEvent(events[i]);
+  }
+
+  participantInfo(id) {
+    const p = id ? this.views.get(id)?.participant : null;
+    return p ? { id: p.id, name: p.name, isBot: p.isBot, paint: p.paint, isPlayer: p.id === PLAYER_ID } : null;
+  }
+
+  toast(toast) {
+    if (this.store.getState().screen === 'playing') this.store.getState().pushToast(toast);
+  }
+
+  handleEvent(e) {
+    const ui = this.store.getState();
+    const entry = e.vehicleId ? this.views.get(e.vehicleId) : null;
+    const vehicle = entry && entry.vehicle.alive ? entry.vehicle : null;
+    this.effects.onEvent(e, vehicle, entry?.slot ?? 0);
+    this.combatView.onEvent(e, this.sim, this.paintOf);
+    const mine = e.vehicleId === PLAYER_ID;
+    switch (e.type) {
+      case 'impact':
+        if (mine && e.speed > 3) this.camera.addTrauma(Math.min(0.7, e.speed / 22));
+        break;
+      case 'landed':
+        if (!mine) break;
+        this.camera.addTrauma(Math.min(0.35, e.airTime * 0.25));
+        if (e.airTime > 0.85) this.toast({ text: `BIG AIR  ${e.airTime.toFixed(1)}s`, tone: 'lime' });
+        break;
+      case 'driftStart':
+        entry?.view.driftHop();
+        break;
+      case 'driftEnd':
+        if (mine && e.tier > 0) {
+          const combo = e.combo > 1 ? `  x${e.multiplier.toFixed(2).replace(/0$/, '')}` : '';
+          this.toast({ text: `DRIFT LV${e.tier}${combo}  +${e.points}`, tone: TIER_TONES[e.tier], size: e.tier >= 3 ? 'lg' : 'md' });
+        }
+        break;
+      case 'comboBroken':
+        if (mine && e.lostPoints > 0) this.toast({ text: 'COMBO BROKEN', tone: 'red' });
+        break;
+      case 'boostPad':
+        if (mine) this.toast({ text: 'BOOST', tone: 'cyan', size: 'sm', duration: 700 });
+        break;
+      case 'gate':
+        this.arenaView.flashGate(e.id);
+        if (mine) {
+          const energy = this.session.mode.bots > 0 ? `  ENERGY +${COMBAT.energy.gate}` : '';
+          this.toast({ text: `ENERGY GATE  NITRO +${Math.round(e.nitro * 100)}%${energy}`, tone: 'lime' });
+        }
+        break;
+      case 'barrierBroken':
+        if (this.playerNear(e.pos, 9)) this.toast({ text: 'SMASH!', tone: 'orange', size: 'sm', duration: 800 });
+        break;
+      case 'barrierReset':
+        this.arenaView.invalidateBarriers();
+        break;
+      case 'damage':
+        this.onDamage(e);
+        break;
+      case 'damageBlocked':
+        if (e.sourceId === PLAYER_ID && e.targetId !== PLAYER_ID) {
+          const target = this.views.get(e.targetId);
+          if (target?.vehicle.alive) this.labels.showDamage(target.vehicle.currPos, e.reason === 'phase' ? 'PHASED' : 'IMMUNE', { shield: true });
+        }
+        break;
+      case 'destroyed':
+        this.onDestroyed(e);
+        break;
+      case 'respawned':
+        if (mine) {
+          this.camera.setMode('chase');
+          this.camera.snap(this.kartView, this.player);
+          ui.setDeath(null);
+        }
+        break;
+      case 'recovered':
+        if (mine) this.camera.snap(this.kartView, this.player);
+        break;
+      case 'ability':
+        if (mine && (e.ability === 'shockwave' || e.ability === 'gravityFlip')) this.camera.addTrauma(0.3);
+        break;
+      case 'abilityDenied':
+        if (mine && DENIED_TEXT[e.reason] && this.deniedTimer <= 0) {
+          this.deniedTimer = 0.7;
+          this.toast({ text: DENIED_TEXT[e.reason], tone: 'red', size: 'sm', duration: 800 });
+          ui.denyAbility();
+        }
+        break;
+      case 'abilityGained':
+        if (mine) this.toast({ text: `NEW ABILITY  ${ABILITIES[e.ability].name.toUpperCase()}`, tone: 'magenta' });
+        break;
+      case 'pickup':
+        if (mine && e.kind === 'capsule') this.toast({ text: `ENERGY +${COMBAT.energy.capsule}`, tone: 'lime', size: 'sm', duration: 700 });
+        else if (mine && e.kind === 'pod' && !e.ability) this.toast({ text: `SLOTS FULL  ENERGY +${COMBAT.energy.duplicateAbility}`, tone: 'lime', size: 'sm' });
+        break;
+      case 'nearMiss':
+        if (mine) this.toast({ text: 'NEAR MISS', tone: 'cyan', size: 'sm', duration: 800 });
+        break;
+      case 'statusApplied':
+        if (mine && STATUS_TOAST[e.status]) {
+          this.toast({ ...STATUS_TOAST[e.status], size: 'sm', duration: 900 });
+          this.camera.addTrauma(0.25);
+        }
+        break;
+      case 'shieldBroken':
+        if (mine) this.toast({ text: 'SHIELD DOWN', tone: 'red', size: 'sm' });
+        break;
+      case 'matchStart':
+        ui.showBanner({ text: 'GO!', tone: 'lime', duration: 900 });
+        break;
+      case 'finalCountdown':
+        if (e.value <= 3) ui.showBanner({ text: String(e.value), tone: 'orange', size: 'md', duration: 800 });
+        break;
+      case 'matchEnd':
+        this.onMatchEnd(e);
+        break;
+      default:
+        break;
+    }
+  }
+
+  playerNear(pos, radius) {
+    const v = this.player;
+    if (!v?.alive) return false;
+    const p = v.currPos;
+    return Math.hypot(p.x - pos[0], p.z - pos[2]) < radius;
+  }
+
+  /** Screen angle of a world point around the player: 0 is ahead, clockwise positive. */
+  screenAngleTo(pos) {
+    const p = this.player.currPos;
+    this.renderer.camera.getWorldDirection(this.camDir);
+    const fx = this.camDir.x;
+    const fz = this.camDir.z;
+    const dx = pos.x - p.x;
+    const dz = pos.z - p.z;
+    return Math.atan2(dx * -fz + dz * fx, dx * fx + dz * fz);
+  }
+
+  onDamage(e) {
+    const ui = this.store.getState();
+    const target = this.views.get(e.targetId);
+    if (!target) return;
+    const total = e.amount + e.absorbed;
+    if (total <= 0) return;
+    if (e.amount > 0) target.view.flashHit();
+    if (e.targetId === PLAYER_ID) {
+      this.camera.addTrauma(Math.min(0.6, 0.15 + total / 50));
+      const source = e.sourceId && e.sourceId !== PLAYER_ID ? this.views.get(e.sourceId)?.vehicle : null;
+      ui.flashDamage(source ? this.screenAngleTo(source.currPos) : null, e.amount === 0);
+    } else if (e.sourceId === PLAYER_ID) {
+      this.labels.showDamage(e.pos, e.amount > 0 ? e.amount : e.absorbed, { mine: true, shield: e.amount === 0 });
+      ui.markHit(false);
+    }
+  }
+
+  onDestroyed(e) {
+    const ui = this.store.getState();
+    const victim = this.participantInfo(e.victimId);
+    const killer = this.participantInfo(e.killerId);
+    ui.pushFeed({ killer, victim, cause: e.cause });
+    if (e.victimId === PLAYER_ID) {
+      const killerView = e.killerId ? this.views.get(e.killerId)?.view : null;
+      this.camera.startDeath(e.pos, killerView);
+      this.camera.addTrauma(0.6);
+      ui.setDeath({ killer, cause: e.cause });
+    } else if (e.killerId === PLAYER_ID) {
+      ui.markHit(true);
+      const stats = this.match.stats.get(PLAYER_ID);
+      this.toast({ text: `TAKEDOWN  ${victim.name.toUpperCase()}  +${COMBAT.score.elimination}`, tone: 'orange', size: 'lg', duration: 1600 });
+      const streak = STREAK_TEXT[Math.min(5, stats.streak)];
+      if (streak) this.toast({ text: streak, tone: 'magenta', size: 'md', duration: 1600 });
+    } else if (e.assists.includes(PLAYER_ID)) {
+      this.toast({ text: `ASSIST  +${COMBAT.score.assist}`, tone: 'cyan', size: 'sm' });
+    }
+  }
+
+  onMatchEnd(e) {
+    const ui = this.store.getState();
+    const results = e.results.map((r) => ({ ...r, isPlayer: r.id === PLAYER_ID }));
+    ui.setResults({ standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name });
+    ui.setDeath(null);
+    ui.showBanner({ text: 'FINISH', tone: 'orange', size: 'xl', duration: RESULTS_DELAY * 1000 });
+    this.resultsTimer = RESULTS_DELAY;
+  }
+
+  // ---------------------------------------------------------------- render
+
+  /** The kart the camera follows: the player, or the winner on the results screen. */
+  focusEntry(screen) {
+    if (screen === 'results') {
+      const winner = this.match?.results?.[0];
+      const w = winner ? this.views.get(winner.id) : null;
+      if (w?.vehicle.alive) return w;
+    }
+    return this.views.get(PLAYER_ID);
+  }
+
+  render(alpha, frameDt) {
+    const ui = this.store.getState();
+    if (!this.session) return;
+    if (this.input.consumePressed('pause')) {
+      if (ui.screen === 'playing') this.pause();
+      else if (ui.screen === 'paused') this.resume();
+    }
+    const paused = ui.screen === 'paused';
+    const dt = paused ? 0 : frameDt;
+    this.deniedTimer -= dt;
+
+    for (const k of this.kartList) k.view.update(paused ? 1 : alpha, dt);
+    const simTime = this.sim.time - (1 - alpha) * SIM_DT;
+    this.arenaView.update(dt, simTime, this.sim, this.player);
+    const focus = this.focusEntry(ui.screen);
+    const fp = this.camera.mode === 'death' ? this.camera.deathFocus : focus.view.root.position;
+    this.arenaView.focusShadows(fp.x, fp.z);
+    this.effects.update(dt, this.kartList, this.renderer.camera, this.renderer.height * this.renderer.pixelRatio);
+    this.combatView.update(dt, paused ? 1 : alpha, this.renderer.camera);
+    this.camera.update(paused ? 0 : frameDt, focus.view, focus.vehicle);
+    this.labels.setVisible(this.labelsWanted && (ui.screen === 'playing' || ui.screen === 'paused'));
+    this.labels.update(dt, this.renderer.camera, this.renderer.width, this.renderer.height, this.views, COMBAT.health.max);
+    if (!this.renderer.contextLost) {
+      this.renderer.adaptResolution(frameDt);
+      this.renderer.render();
+    }
+
+    if (this.resultsTimer > 0 && !paused) {
+      this.resultsTimer -= frameDt;
+      if (this.resultsTimer <= 0 && ui.screen === 'playing') this.showResults();
+    }
+
+    this.fpsFrames += 1;
+    this.fpsTime += frameDt;
+    if (this.fpsTime >= 0.5) {
+      ui.setFps(Math.round(this.fpsFrames / this.fpsTime));
+      this.fpsFrames = 0;
+      this.fpsTime = 0;
+    }
+    if (ui.screen !== 'playing') return;
+    this.hudTimer += frameDt;
+    if (this.hudTimer >= HUD_INTERVAL) {
+      this.hudTimer = 0;
+      ui.setHud(this.hudState());
+      this.helpTimer += HUD_INTERVAL;
+      if (this.helpTimer > 9 && ui.showHelp) ui.setShowHelp(false);
+    }
+    this.minimapTimer += frameDt;
+    if (this.minimapTimer >= MINIMAP_INTERVAL) {
+      this.minimapTimer = 0;
+      this.drawMinimap();
+    }
+  }
+
+  /** The HUD hands its canvas over when it mounts (and null when it unmounts). */
+  attachMinimap(canvas) {
+    this.minimap.attach(canvas);
+    if (canvas) this.drawMinimap();
+  }
+
+  drawMinimap() {
+    if (!this.minimap?.canvas || !this.session) return;
+    const karts = this.kartList.map(({ vehicle, view, participant }) => ({
+      x: view.root.position.x,
+      z: view.root.position.z,
+      yaw: view.root.rotation.y,
+      paint: participant.paint,
+      isPlayer: participant.id === PLAYER_ID,
+      alive: vehicle.alive,
+    }));
+    const pods = this.sim.pickups.items
+      .filter((i) => i.kind === 'pod')
+      .map((i) => ({ x: i.pos[0], z: i.pos[2], available: i.available }));
+    this.minimap.draw(karts, pods);
+  }
+
+  hudState() {
+    const v = this.player;
+    const session = this.session;
+    const m = session.match;
+    const lo = v.loadout;
+    const fx = v.fx;
+    const combat = session.mode.bots > 0;
+    const standings = combat ? m.standings() : [];
+    const me = standings.find((s) => s.id === PLAYER_ID);
+    const rec = session.sim.combat.record(v);
+    return {
+      speed: Math.round(Math.abs(v.forwardSpeed) * MS_TO_KMH),
+      nitro: v.nitro,
+      nitroActive: v.nitroActive,
+      boosting: v.boosting,
+      drifting: v.drifting,
+      driftDir: v.driftDir,
+      driftCharge: v.driftCharge,
+      driftTier: v.driftTier,
+      comboCount: v.comboCount,
+      comboPoints: v.comboPoints,
+      comboTimer: v.comboTimer,
+      flipped: v.alive && (v.upDot < 0.5 || v.flipTimer > 0.4),
+      airborne: v.groundedWheels === 0,
+
+      combat,
+      alive: v.alive,
+      health: Math.ceil(v.health),
+      maxHealth: COMBAT.health.max,
+      energy: v.energy,
+      maxEnergy: COMBAT.energy.max,
+      respawnIn: v.alive ? 0 : Math.max(0, rec.respawnAt - session.sim.time),
+      slots: lo.slots.map((id, i) => {
+        const a = ABILITIES[id];
+        return {
+          id, name: a.name, color: a.color, cost: a.cost,
+          cooldown: lo.cooldowns[id] || 0, cooldownMax: a.cooldown, selected: i === lo.selected,
+        };
+      }),
+      status: {
+        shield: fx.shield, shieldHp: fx.shieldHp, protect: fx.protect, phase: fx.phase,
+        ram: fx.ram, trail: fx.trail, slow: fx.slow, scramble: fx.scramble,
+      },
+      matchState: m.state,
+      timed: m.timed,
+      timeLeft: m.timeLeft,
+      countdown: m.countdown,
+      standings: standings.map((s) => ({
+        id: s.id, name: s.name, isBot: s.isBot, paint: s.paint, score: s.score, eliminations: s.eliminations, rank: s.rank,
+      })),
+      rank: me?.rank ?? 0,
+      score: me?.score ?? 0,
+      eliminations: me?.eliminations ?? 0,
+      players: standings.length,
+    };
+  }
+
+  // ----------------------------------------------------------------- tests
+
+  /** Read-only numbers for automated browser tests. */
+  telemetry() {
+    const screen = this.store.getState().screen;
+    if (!this.player) return { screen };
+    const v = this.player;
+    const p = v.currPos;
+    const info = this.renderer.renderer.info;
+    const fwd = math.rotate(v.currRot, LOCAL_FORWARD);
+    const m = this.match;
+    return {
+      screen,
+      busy: this.store.getState().busy,
+      mode: this.session.mode.id,
+      difficulty: this.session.difficulty,
+      speedKmh: Math.abs(v.forwardSpeed) * MS_TO_KMH,
+      forwardSpeed: v.forwardSpeed,
+      position: { x: p.x, y: p.y, z: p.z },
+      yaw: math.yawFromDirection(fwd.x, fwd.z),
+      drifting: v.drifting,
+      driftTier: v.driftTier,
+      totalDriftPoints: v.totalDriftPoints,
+      nitro: v.nitro,
+      boosting: v.boosting,
+      groundedWheels: v.groundedWheels,
+      upDot: v.upDot,
+      alive: v.alive,
+      health: v.health,
+      energy: v.energy,
+      loadout: { slots: [...v.loadout.slots], selected: v.loadout.selected, cooldowns: { ...v.loadout.cooldowns } },
+      fx: { ...v.fx },
+      match: {
+        state: m.state,
+        timeLeft: m.timeLeft,
+        countdown: m.countdown,
+        standings: this.session.mode.bots > 0 ? m.standings() : [],
+      },
+      karts: this.kartList.length,
+      aliveKarts: this.kartList.filter((k) => k.vehicle.alive).length,
+      orbs: this.sim.abilities.orbs.length,
+      trails: this.sim.abilities.trails.length,
+      fps: this.store.getState().fps,
+      renderScale: this.renderer.renderScale,
+      pixelRatio: this.renderer.pixelRatio,
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      preset: this.renderer.preset.id,
+      canvas: { width: this.renderer.renderer.domElement.width, height: this.renderer.renderer.domElement.height },
+    };
+  }
+
+  /** Test helpers, reachable only through the debug hook. */
+  get debug() {
+    const game = this;
+    // Runs an action between steps and handles the events it adds, like a step would.
+    const act = (fn) => {
+      const events = game.sim.events;
+      const from = events.length;
+      fn();
+      for (let i = from; i < events.length; i++) game.handleEvent(events[i]);
+    };
+    return {
+      setTimeLeft(seconds) {
+        game.match.timeLeft = seconds;
+      },
+      endMatch() {
+        act(() => game.match.end());
+      },
+      setEnergy(value) {
+        game.player.energy = value;
+      },
+      damagePlayer(amount, sourceId = null) {
+        const source = sourceId ? game.sim.vehicleById(sourceId) : null;
+        act(() => game.sim.combat.applyDamage(game.player, amount, source, 'debug'));
+      },
+      give(ability, slot = game.player.loadout.slots.length) {
+        game.player.loadout.slots[slot] = ability;
+        game.player.loadout.selected = slot;
+      },
+      clearCooldowns() {
+        game.player.loadout.cooldowns = {};
+        game.player.loadout.lockout = 0;
+      },
+    };
+  }
+}
+
+const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));

@@ -1,0 +1,14 @@
+{
+  "name": "@nitro/shared",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Simulation rules and game data shared by the client and the future server",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.21.0"
+  }
+}

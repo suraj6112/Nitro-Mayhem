@@ -1,0 +1,449 @@
+import { expect, test } from '@playwright/test';
+import {
+  angleDelta, expectRenderedScene, openGame, shoot, telemetry, teleport, waitForTelemetry, waitForTitle,
+} from './helpers.js';
+
+const EAST = -Math.PI / 2;
+const SOUTH = Math.PI;
+// A clear 75 m lane along the north wall, away from boost pads and moving hazards.
+const OPEN_LANE = { x: 18, y: 1, z: -74 };
+
+let problems;
+
+test.beforeEach(async ({ page }) => {
+  problems = await openGame(page);
+});
+
+test.afterEach(() => {
+  expect(problems, problems.join('\n')).toEqual([]);
+});
+
+async function startDriving(page) {
+  await page.getByRole('button', { name: 'Free Drive' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'playing' && t.mode === 'freeDrive');
+}
+
+/** Starts a Bot Battle from the title and waits for the countdown to finish. */
+async function startBattle(page) {
+  await page.getByRole('button', { name: /^Play/ }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'playing' && t.mode === 'botBattle', { timeout: 15_000 });
+  return waitForTelemetry(page, (t) => t.match.state === 'playing', { timeout: 6000 });
+}
+
+/**
+ * Parks the player a few metres behind the nearest bot, facing it, with full energy and
+ * no cooldowns, and makes that bot hittable. Returns the bot's id.
+ */
+function lineUpBehindBot(page, back) {
+  return page.evaluate((back) => {
+    const g = window.__nitro.game;
+    const me = g.player;
+    const bots = g.sim.vehicles.filter((v) => v.id !== 'player' && v.alive && v.currPos.y < 2.5);
+    const d = (v) => Math.hypot(v.currPos.x - me.currPos.x, v.currPos.z - me.currPos.z);
+    bots.sort((a, b) => d(a) - d(b));
+    const bot = bots[0];
+    const lv = bot.body.linvel();
+    const sp = Math.hypot(lv.x, lv.z);
+    const dx = sp > 2 ? lv.x / sp : 0;
+    const dz = sp > 2 ? lv.z / sp : -1;
+    me.teleport({ x: bot.currPos.x - dx * back, y: bot.currPos.y + 0.3, z: bot.currPos.z - dz * back }, Math.atan2(-dx, -dz));
+    g.camera.snap(g.kartView, me);
+    g.debug.clearCooldowns();
+    g.debug.setEnergy(100);
+    me.fx.protect = 0;
+    Object.assign(bot.fx, { protect: 0, shield: 0, shieldHp: 0, phase: 0 });
+    bot.setPhased(false);
+    return bot.id;
+  }, back);
+}
+
+const kartHealth = (page, id) => page.evaluate((id) => window.__nitro.game.sim.vehicleById(id).health, id);
+
+/** Places the kart and waits for it to settle on its suspension. */
+async function placeKart(page, position, yaw) {
+  await teleport(page, position, yaw);
+  return waitForTelemetry(page, (t) => t.groundedWheels === 4 && t.speedKmh < 1, { timeout: 5000 });
+}
+
+test('title screen shows the menu over the live arena', async ({ page }) => {
+  await expect(page.getByRole('button', { name: /^Play/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Play/ })).toContainText('Bot Battle');
+  await expect(page.getByRole('button', { name: 'Free Drive' })).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Normal' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeVisible();
+  await expect(page.locator('.controls-card')).toBeVisible();
+  await page.waitForTimeout(800);
+  const t = await telemetry(page);
+  expect(t.drawCalls).toBeGreaterThan(20);
+  expect(t.triangles).toBeGreaterThan(5000);
+  expectRenderedScene(expect, await shoot(page, 'desktop-title'));
+});
+
+test('drives, uses nitro, steers and brakes with the keyboard', async ({ page }) => {
+  await startDriving(page);
+  const start = await placeKart(page, OPEN_LANE, EAST);
+
+  await page.keyboard.down('KeyW');
+  const moving = await waitForTelemetry(page, (t) => t.speedKmh > 50, { timeout: 4000 });
+  expect(moving.position.x - start.position.x).toBeGreaterThan(4);
+  expect(Math.abs(moving.position.z - start.position.z)).toBeLessThan(1);
+
+  await page.keyboard.down('ShiftLeft');
+  const boosted = await waitForTelemetry(page, (t) => t.boosting && t.nitro < moving.nitro - 0.05, { timeout: 3000 });
+  await page.keyboard.up('ShiftLeft');
+  expect(boosted.speedKmh).toBeGreaterThan(moving.speedKmh);
+  await shoot(page, 'desktop-nitro');
+
+  // Facing east, steering right turns the nose south: yaw goes down.
+  const beforeTurn = await telemetry(page);
+  await page.keyboard.down('KeyD');
+  await page.waitForTimeout(500);
+  await page.keyboard.up('KeyD');
+  const turned = await telemetry(page);
+  expect(angleDelta(beforeTurn.yaw, turned.yaw)).toBeLessThan(-0.25);
+
+  await page.keyboard.up('KeyW');
+  await page.keyboard.down('KeyS');
+  await waitForTelemetry(page, (t) => t.forwardSpeed < 0.5, { timeout: 3000 });
+  await page.keyboard.up('KeyS');
+});
+
+test('a held drift charges tiers and pays out on release', async ({ page }) => {
+  await startDriving(page);
+  // The right-hand drift circles south of the lane, clear of the north-east sweeper.
+  await placeKart(page, { x: 0, y: 1, z: -74 }, EAST);
+  await page.keyboard.down('KeyW');
+  await waitForTelemetry(page, (t) => t.speedKmh > 70, { timeout: 4000 });
+  await page.keyboard.down('KeyD');
+  await page.keyboard.down('Space');
+  const drifting = await waitForTelemetry(page, (t) => t.drifting && t.driftTier >= 1, { timeout: 3000 });
+  expect(drifting.groundedWheels).toBeGreaterThanOrEqual(3);
+  await expect(page.locator('.drift-meter')).toBeVisible();
+  await shoot(page, 'desktop-drift');
+  await page.keyboard.up('Space');
+  await page.keyboard.up('KeyD');
+  const released = await waitForTelemetry(page, (t) => !t.drifting && t.totalDriftPoints > 0, { timeout: 2000 });
+  expect(released.boosting).toBe(true);
+  await expect(page.locator('.toast', { hasText: /DRIFT LV\d/ })).toBeVisible();
+  await page.keyboard.up('KeyW');
+});
+
+test('the skyway ramp launches the kart through its energy gate', async ({ page }) => {
+  await startDriving(page);
+  await placeKart(page, { x: 56, y: 1, z: -62 }, SOUTH);
+  await page.keyboard.down('KeyW');
+  const airborne = await waitForTelemetry(page, (t) => t.groundedWheels === 0 && t.position.y > 5.5, { timeout: 8000 });
+  expect(airborne.upDot).toBeGreaterThan(0.8);
+  await shoot(page, 'desktop-air');
+  await expect(page.locator('.toast', { hasText: 'ENERGY GATE' })).toBeVisible({ timeout: 8000 });
+  await page.keyboard.up('KeyW');
+  // Lands on its wheels.
+  await waitForTelemetry(page, (t) => t.groundedWheels === 4 && t.upDot > 0.9, { timeout: 5000 });
+});
+
+test('pause menu freezes the game and every button works', async ({ page }) => {
+  await startDriving(page);
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(700);
+  await page.keyboard.up('KeyW');
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog', { name: 'Paused' })).toBeVisible();
+  const frozen = await telemetry(page);
+  expect(frozen.screen).toBe('paused');
+  await page.waitForTimeout(500);
+  expect((await telemetry(page)).position).toEqual(frozen.position);
+  await shoot(page, 'desktop-pause');
+
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'playing');
+
+  await page.keyboard.press('KeyP');
+  await page.getByRole('button', { name: 'Restart' }).click();
+  const restarted = await waitForTelemetry(page, (t) => t.screen === 'playing');
+  expect(Math.hypot(restarted.position.x + 20, restarted.position.z + 52)).toBeLessThan(1.5);
+
+  await page.locator('.hud-pause').click();
+  await page.getByRole('button', { name: 'Quit to title' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'title');
+  await expect(page.getByRole('button', { name: /^Play/ })).toBeVisible();
+});
+
+test('held keys are released when the window loses focus', async ({ page }) => {
+  await startDriving(page);
+  await page.keyboard.down('KeyW');
+  await waitForTelemetry(page, (t) => t.speedKmh > 20, { timeout: 4000 });
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.waitForTimeout(200);
+  const throttle = await page.evaluate(() => window.__nitro.game.player.input.throttle);
+  expect(throttle).toBe(0);
+  await page.keyboard.up('KeyW');
+});
+
+test('settings are saved and restored after a reload', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('radio', { name: 'Low' }).click();
+  await page.getByRole('switch', { name: 'Show FPS' }).click();
+  await page.getByRole('switch', { name: 'Camera shake' }).click();
+  await expect.poll(async () => (await telemetry(page)).preset).toBe('low');
+  await expect(page.locator('.fps-counter')).toBeVisible();
+
+  await page.reload();
+  await waitForTitle(page);
+  expect((await telemetry(page)).preset).toBe('low');
+  await expect(page.locator('.fps-counter')).toBeVisible();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('radio', { name: 'Low' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('switch', { name: 'Show FPS' })).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByRole('switch', { name: 'Camera shake' })).toHaveAttribute('aria-checked', 'false');
+  expect(await page.evaluate(() => window.__nitro.game.camera.shakeEnabled)).toBe(false);
+});
+
+test('the canvas follows window resizes', async ({ page }) => {
+  for (const size of [{ width: 960, height: 540 }, { width: 1600, height: 900 }, { width: 800, height: 600 }]) {
+    await page.setViewportSize(size);
+    await expect
+      .poll(async () => {
+        const t = await telemetry(page);
+        const box = await page.locator('#game-root canvas').boundingBox();
+        return (
+          Math.round(box.width) === size.width &&
+          Math.round(box.height) === size.height &&
+          Math.abs(t.canvas.width - size.width * t.pixelRatio) <= 2 &&
+          Math.abs(t.canvas.height - size.height * t.pixelRatio) <= 2
+        );
+      })
+      .toBe(true);
+  }
+  expectRenderedScene(expect, await shoot(page, 'desktop-resized'));
+});
+
+test('every graphics preset renders a bot battle', async ({ page }) => {
+  await startBattle(page);
+  const report = [];
+  for (const preset of ['High', 'Medium', 'Low']) {
+    await page.keyboard.press('Escape');
+    await page.getByRole('radio', { name: preset }).click();
+    await page.getByRole('button', { name: 'Resume' }).click();
+    // Skip the shader-compile hitch after a preset change, then take the median of
+    // several half-second FPS readings.
+    await page.waitForTimeout(2500);
+    const fpsSamples = [];
+    for (let i = 0; i < 7; i++) {
+      await page.waitForTimeout(500);
+      fpsSamples.push((await telemetry(page)).fps);
+    }
+    const fps = fpsSamples.sort((a, b) => a - b)[3];
+    const t = await telemetry(page);
+    expect(t.preset).toBe(preset.toLowerCase());
+    expect(t.karts).toBe(8);
+    expect(t.drawCalls).toBeLessThan(300);
+    expect(t.triangles).toBeLessThan(150_000);
+    expectRenderedScene(expect, await shoot(page, `desktop-preset-${t.preset}`));
+    report.push(`${t.preset}: ${fps} FPS with ${t.aliveKarts} karts, ${t.drawCalls} draw calls, ${t.triangles} triangles, render scale ${t.renderScale.toFixed(2)}`);
+  }
+  test.info().annotations.push({ type: 'performance', description: report.join(' | ') });
+  console.log(`[performance] ${report.join(' | ')}`);
+});
+
+/** Simulates a GPU reset through the WEBGL_lose_context extension. */
+function loseContext(page) {
+  return page.evaluate(() => {
+    const gl = window.__nitro.game.renderer.renderer.getContext();
+    window.__loseContext = gl.getExtension('WEBGL_lose_context');
+    window.__loseContext.loseContext();
+  });
+}
+
+test('recovers when the GPU drops the WebGL context', async ({ page }) => {
+  await startDriving(page);
+  await placeKart(page, OPEN_LANE, EAST);
+  const envBefore = await page.evaluate(() => window.__nitro.game.renderer.envMap.uuid);
+
+  await loseContext(page);
+  await expect(page.getByRole('alert').filter({ hasText: 'Restoring graphics' })).toBeVisible();
+  expect((await telemetry(page)).screen).toBe('paused');
+  await shoot(page, 'desktop-context-lost');
+
+  await page.evaluate(() => window.__loseContext.restoreContext());
+  await expect(page.getByText('Restoring graphics')).toBeHidden();
+  await page.getByRole('button', { name: 'Resume' }).click();
+  await page.keyboard.down('KeyW');
+  await waitForTelemetry(page, (t) => t.speedKmh > 40, { timeout: 4000 });
+  await page.keyboard.up('KeyW');
+
+  // Every reflective material now uses the environment map rendered in the new context.
+  const env = await page.evaluate(() => {
+    const r = window.__nitro.game.renderer;
+    const used = new Set();
+    r.scene.traverse((o) => {
+      for (const m of [].concat(o.material || [])) if (m.envMap) used.add(m.envMap.uuid);
+    });
+    return { current: r.envMap.uuid, used: [...used] };
+  });
+  expect(env.current).not.toBe(envBefore);
+  expect(env.used).toEqual([env.current]);
+  expectRenderedScene(expect, await shoot(page, 'desktop-context-restored'));
+});
+
+test('offers a reload when the WebGL context never comes back', async ({ page }) => {
+  await startDriving(page);
+  await page.evaluate(() => { window.__nitro.game.restoreTimeoutMs = 300; });
+  await loseContext(page);
+  await expect(page.getByRole('heading', { name: 'Graphics stopped responding' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload' })).toBeVisible();
+  await shoot(page, 'desktop-context-gone');
+});
+
+test('bot battle: countdown, tagged bots, abilities that hit and hurt', async ({ page }) => {
+  await page.getByRole('button', { name: /^Play/ }).click();
+  const start = await waitForTelemetry(page, (t) => t.screen === 'playing' && t.mode === 'botBattle', { timeout: 15_000 });
+  expect(start.match.state).toBe('countdown');
+  expect(start.karts).toBe(8);
+  expect(start.difficulty).toBe('normal');
+  await expect(page.locator('.countdown')).toBeVisible();
+  await expect(page.locator('.mode-name')).toHaveText('BOT BATTLE · NORMAL');
+  // Seven rivals, every one tagged as a bot, and the player is not.
+  await expect(page.locator('.scoreboard li')).toHaveCount(8);
+  await expect(page.locator('.scoreboard .bot-tag')).toHaveCount(7);
+  await expect(page.locator('.scoreboard li.me .bot-tag')).toHaveCount(0);
+  // Input is locked during the countdown: throttle does not move the kart.
+  await page.keyboard.down('KeyW');
+  await page.waitForTimeout(500);
+  const locked = await telemetry(page);
+  expect(Math.hypot(locked.position.x - start.position.x, locked.position.z - start.position.z)).toBeLessThan(0.5);
+  await page.keyboard.up('KeyW');
+  await shoot(page, 'desktop-battle-countdown');
+
+  await waitForTelemetry(page, (t) => t.match.state === 'playing', { timeout: 6000 });
+  await expect(page.locator('.match-timer')).toBeVisible();
+  await expect(page.locator('.ability-slot.selected')).toBeVisible();
+  // Nameplates with BOT tags float over the rivals.
+  await expect.poll(() => page.locator('.nameplate:visible .bot-tag').count()).toBeGreaterThan(0);
+
+  // Slot keys and cycling change the selection.
+  await page.evaluate(() => window.__nitro.game.debug.give('shockwave', 1));
+  await page.keyboard.press('KeyQ');
+  await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(0);
+  await page.keyboard.press('Digit2');
+  await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(1);
+
+  // A shockwave right behind a bot damages it, confirms the hit and costs energy.
+  const target = await lineUpBehindBot(page, 4);
+  const before = await kartHealth(page, target);
+  await page.keyboard.press('KeyE');
+  await expect.poll(() => kartHealth(page, target)).toBeLessThan(before);
+  await expect(page.locator('.hit-marker')).toBeAttached();
+  await expect(page.locator('.dmg-number.mine').first()).toBeVisible();
+  const fired = await telemetry(page);
+  expect(fired.loadout.cooldowns.shockwave).toBeGreaterThan(0);
+  expect(fired.energy).toBeLessThan(100);
+  await expect(page.locator('.ability-slot.selected.cooling')).toBeVisible();
+  await shoot(page, 'desktop-battle-shockwave');
+
+  // Pressing again during the cooldown is refused with feedback.
+  await page.keyboard.press('KeyE');
+  await expect(page.locator('.toast', { hasText: 'RECHARGING' })).toBeVisible();
+
+  // A plasma orb fired from behind flies and bursts.
+  await page.keyboard.press('Digit1');
+  await lineUpBehindBot(page, 12);
+  await page.keyboard.press('KeyE');
+  await expect.poll(async () => (await telemetry(page)).orbs).toBeGreaterThan(0);
+  await page.waitForTimeout(150);
+  await shoot(page, 'desktop-battle-orb');
+});
+
+test('a wrecked kart shows the death camera, then respawns protected', async ({ page }) => {
+  await startBattle(page);
+  await page.evaluate(() => window.__nitro.game.debug.damagePlayer(500, 'bot-1'));
+  const dead = await waitForTelemetry(page, (t) => !t.alive);
+  expect(dead.health).toBe(0);
+  await expect(page.locator('.death-overlay')).toContainText('WRECKED');
+  await expect(page.locator('.death-overlay .bot-tag')).toBeVisible();
+  await expect(page.locator('.death-timer')).toContainText('Respawning in');
+  await expect(page.locator('.kill-feed li.involved')).toHaveCount(1);
+  await page.waitForTimeout(600);
+  expectRenderedScene(expect, await shoot(page, 'desktop-battle-wrecked'));
+  expect(await page.evaluate(() => window.__nitro.game.camera.mode)).toBe('death');
+
+  const back = await waitForTelemetry(page, (t) => t.alive, { timeout: 6000 });
+  expect(back.health).toBe(100);
+  expect(back.fx.protect).toBeGreaterThan(0);
+  expect(await page.evaluate(() => window.__nitro.game.camera.mode)).toBe('chase');
+  await expect(page.locator('.chip-protect')).toBeVisible();
+  await expect(page.locator('.death-overlay')).toHaveCount(0);
+});
+
+test('the match ends on time, shows results and Play Again starts a fresh match', async ({ page }) => {
+  await startBattle(page);
+  await page.evaluate(() => window.__nitro.game.debug.setTimeLeft(1.5));
+  await expect(page.locator('.banner', { hasText: 'FINISH' })).toBeVisible({ timeout: 4000 });
+  const ended = await telemetry(page);
+  expect(ended.match.state).toBe('ended');
+
+  const results = page.getByRole('dialog', { name: /Victory|Match over/ });
+  await expect(results).toBeVisible({ timeout: 6000 });
+  await expect(results.locator('tbody tr')).toHaveCount(8);
+  await expect(results.locator('tbody .bot-tag')).toHaveCount(7);
+  await expect(results.locator('tbody tr.me')).toContainText('You');
+  for (const column of ['Score', 'Elims', 'Deaths', 'Assists', 'Damage', 'Drift pts']) {
+    await expect(results.getByRole('columnheader', { name: column })).toBeVisible();
+  }
+  expectRenderedScene(expect, await shoot(page, 'desktop-results'));
+
+  await results.getByRole('button', { name: 'Play again' }).click();
+  const again = await waitForTelemetry(page, (t) => t.screen === 'playing' && t.match.state === 'countdown', { timeout: 15_000 });
+  expect(again.match.timeLeft).toBe(180);
+  expect(again.match.standings.every((s) => s.score === 0)).toBe(true);
+
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Restart match' })).toBeVisible();
+  await expect(page.locator('.loadout-info li')).toHaveCount(again.loadout.slots.length);
+  await page.getByRole('button', { name: 'Quit to title' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'title' && t.mode === 'freeDrive', { timeout: 15_000 });
+});
+
+test('the bot difficulty is chosen on the title and kept', async ({ page }) => {
+  await page.getByRole('radio', { name: 'Hard' }).click();
+  await expect(page.getByRole('button', { name: /^Play/ })).toContainText('Hard');
+  await page.reload();
+  await waitForTitle(page);
+  await expect(page.getByRole('radio', { name: 'Hard' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: /^Play/ }).click();
+  const t = await waitForTelemetry(page, (t) => t.screen === 'playing' && t.mode === 'botBattle', { timeout: 15_000 });
+  expect(t.difficulty).toBe('hard');
+  await expect(page.locator('.mode-name')).toHaveText('BOT BATTLE · HARD');
+});
+
+test('a gamepad fires abilities with B and cycles them with LB', async ({ page }) => {
+  // A stand-in for a standard-mapping gamepad: the game polls navigator.getGamepads every step.
+  await page.evaluate(() => {
+    const buttons = Array.from({ length: 17 }, () => ({ value: 0, pressed: false }));
+    window.__pad = { connected: true, mapping: 'standard', buttons, axes: [0, 0, 0, 0] };
+    navigator.getGamepads = () => [window.__pad];
+  });
+  const press = (i, on) => page.evaluate(({ i, on }) => {
+    window.__pad.buttons[i] = { value: on ? 1 : 0, pressed: on };
+  }, { i, on });
+  await startBattle(page);
+  const before = await telemetry(page);
+  expect(before.loadout.selected).toBe(0);
+
+  await press(1, true);
+  const fired = await waitForTelemetry(page, (t) => (t.loadout.cooldowns.plasmaOrb ?? 0) > 0);
+  expect(fired.energy).toBeLessThan(before.energy);
+  await press(1, false);
+
+  await press(4, true);
+  await expect.poll(async () => (await telemetry(page)).loadout.selected).toBe(1);
+  await press(4, false);
+  // The game polls the pad once a frame: let it see the release before the next press.
+  await page.waitForTimeout(150);
+  // Holding a button fires once: no repeats while held.
+  await press(4, true);
+  await page.waitForTimeout(400);
+  const held = await telemetry(page);
+  expect(held.loadout.selected).toBe(2 % held.loadout.slots.length);
+  await press(4, false);
+});
