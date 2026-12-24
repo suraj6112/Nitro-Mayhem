@@ -11,7 +11,7 @@ Last updated: 2026-12-24
 | 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **Done and tested** |
 | 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | **Done and tested** |
 | 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | **Done and tested**; waiting for the owner's review |
-| 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | **In progress.** 6.1 vehicle classes: done and tested. Next: 6.2 Volcano Core arena |
+| 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | **In progress.** 6.1 vehicle classes: done and tested. 6.2 Volcano Core: done and tested offline, waiting for the owner's review. Next: arenas online, then the other three arenas |
 | 7. Production Readiness | Performance, bug fixing, portal SDK, production builds, backend deployment docs, store metadata | Not started |
 
 ## Phase 1: completed features
@@ -511,6 +511,52 @@ Phase 6 (content expansion) is built in parts:
 
 **Balance tool:** `node shared/tools/balance.js [matches] [difficulty]` plays headless eight-kart bot matches with every class rotated through every seat, and prints per class: average place, win rate, score, takedowns, deaths, damage dealt and taken, falls, abilities used and average speed.
 
+## Phase 6.2: completed features (Volcano Core)
+
+The first of the four new arenas. It is shown to the owner for approval before the other three are built. For now it is played offline: Bot Battle and Free Drive. Online rooms still use Neon Circuit until the arena is synced (see Pending).
+
+**Layout** (`shared/src/config/arenas/volcanoCore.js`)
+- A geothermal plant inside a caldera, 160 × 160 m like Neon Circuit. The layout is the same when turned 180°, so no spawn or side has an advantage.
+- **The Core** in the middle: a steel plaza around the reactor, ringed by a lava moat. There are four ways in, each a different risk:
+  - **Lift bridges** (east and west) stay up for 8 s, sink into the lava in 1.5 s, stay under for 3 s and rise again. The two are half a cycle apart, so one is always up or about to be. Lamps on the deck and on the floor at both ends turn green, flash yellow before sinking, go red while under, and yellow while rising.
+  - **Crumbling tile bridges** (north and south): each of the four tiles cracks 0.8 s after a kart drives onto it, falls into the lava, and rises again 6 s later when nobody is above it.
+  - **Launch decks** (north and south): a ramp, a deck and a kicker that jump the moat through an energy gate.
+  - **Driving through the lava**, and paying for it in health.
+- **Lava** burns 30 health per second in ticks of a quarter second and drags the kart back. Bridges, tiles and the dry tops of the banks are safe. Banks slope out of every channel, so a kart can always drive out.
+- **Two lava streams** cut the outer ring, each crossed by two stone bridges.
+- **Four magma vents** in the outer ring erupt in turn every 12 s: 2 s of warning (glow, rumble, a ring on the ground), then 2.2 s of eruption that burns and throws karts up.
+- Four boost pads, two energy gates, 20 energy capsules and six ability pods (two of them in vent mouths, as a reward for the risk).
+
+**Simulation** (`shared/src/physics/`)
+- `ArenaPhysics`: lifts are kinematic movers on a timed cycle (`liftState`); crumbling tiles have their own state machine (solid, cracking, falling, gone, rising) and emit `tile` events.
+- `ArenaHazards` (new): lava zones and vents. Emits `lavaEnter`, `ventWarn`, `ventErupt` and `ventLaunch`, and deals damage with the causes `lava` and `vent`. A kart burned out after a hit still credits the attacker, like any other arena hazard.
+- Everything is deterministic from the match time, so the server can run it unchanged.
+
+**Bots** (`shared/src/bots/`)
+- The navigation graph never links across lava by itself. Crossings are explicit links that name the lift or tile bridge they use; a bot plans across one only when it will be passable, and waits at the brink otherwise.
+- Vents add a cost to nearby links, so bots go round an erupting vent. A bot in lava steers for the nearest bank.
+- In 40 headless matches on Normal, lava and vents caused about one death in five (7.7 of 35 a match), and no kart fell out of the arena. In the unit tests' full matches no kart stands still for 6 s.
+
+**Visuals** (`client/src/arenas/VolcanoView.js`, `client/src/rendering/volcanoTextures.js`)
+- All procedural, like the rest of the game: basalt flagstones with glowing seams, steel tread plates, warning stripes, cracked tiles.
+- The lava is one shader: flowing molten rock with dark crust plates and hot seams. Vent mouths flare before an eruption, and a column of lava rises through the reactor.
+- Basalt sentinels and outcrops with glowing cracks, a reactor with a lava column and an orbiting heart, a volcano and caldera rim on the horizon, steam plumes, rising embers.
+- The stadium, billboards and drones are repainted in volcano colours (`stadium.js` palettes).
+- Embers and steam plumes are hidden on the Low preset.
+
+**Arena choice**
+- The title screen has an **Arena** row. Bot Battle and Free Drive use the chosen arena; the choice is saved with the settings. The live arena behind the title is rebuilt when the choice changes (about 2 s).
+- `client/src/arenas/index.js` picks the view class for an arena; a new arena adds its view there.
+- The HUD shows the arena's name; the minimap draws lava, lifts, tiles and vents.
+
+**Feedback**
+- Toasts: LAVA! GET OUT when the player drives into lava, ERUPTION! when a vent throws the player. Camera shake for both.
+- Effects: embers and smoke from a kart in lava, a splash on entry, smoke before an eruption, a fountain of sparks and an eruption column during one, and dust and sparks from cracking and falling tiles.
+- Sounds (synthesised): lava splash, burn ticks, vent rumble and blast, tile crack and fall.
+- The kill feed names the causes: Lava, Magma vent.
+
+**Balance tool:** `node shared/tools/balance.js [matches] [difficulty] [arena]` now takes an arena id.
+
 ## Decisions and deviations from the spec
 
 - **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
@@ -548,6 +594,9 @@ Phase 6 (content expansion) is built in parts:
 - **The invite link is a plain `?room=CODE` address.** The portal's own invite feature needs its SDK (Phase 7).
 - **Online matches do not pause.** The menu says so and offers Leave match instead of Restart.
 - **Results close by themselves online** when the next lobby starts, 12 s after the match.
+- **The arena is picked on the title (Phase 6.2).** The spec does not say how arenas are chosen. Bot Battle and Free Drive use the title's choice. Online, Quick Play will rotate the arenas and a private room's host will pick one, once arenas are synced.
+- **Lava burns; it does not kill at once.** It takes 30 health a second and slows the kart, and every channel has sloped banks, so a kart that slips in can still drive out. Instant death would end a life for one wrong turn and would punish bots and new players most.
+- **Volcano Core is offline first.** It is shown to the owner before it is synced online and before the other three arenas are built, so any change to its look or rules reaches the other arenas too.
 - **A draw is nobody's win.** Without this, two people idling in a private room could farm wins and win achievements: the seat order picked the winner of a 0–0 match.
 
 ## Pending
@@ -557,7 +606,7 @@ Follow-ups:
 - Key rebinding UI. Bindings currently live in `client/src/config/controls.js`.
 - Read the game portal's current developer documentation before Phase 7 SDK work. It has not been read yet.
 - Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
-- Phase 6 still to do: 6.2 four arenas (Volcano Core first, for the owner's approval), 6.3 arena events, 6.4 Team Battle, Core Capture and Lava Rush, 6.5 new abilities, 6.6 balancing with `shared/tools/balance.js` once all of that is in. Online, Quick Play stays free-for-all with rotating arenas; the new modes go in private rooms and Bot Battle.
+- Phase 6 still to do: 6.2 the owner's review of Volcano Core, then arenas online (the room carries the arena; lifts and vents run on the match clock, but crumbling tiles react to karts, so their states need syncing), Quick Play rotation and the host's pick in private rooms, then Scrap Kingdom, Sky Fortress and Frozen Reactor; 6.3 arena events, 6.4 Team Battle, Core Capture and Lava Rush, 6.5 new abilities, 6.6 balancing with `shared/tools/balance.js` once all of that is in. Online, Quick Play stays free-for-all with rotating arenas; the new modes go in private rooms and Bot Battle.
 - Balance the vehicle classes with real players. In bot matches the Hover Runner still leads and the Speedster trails (see the Phase 6.1 test results).
 - Win back frame rate on weak GPUs (known issue 1). The measured costs point at the searchlights and the damage smoke; Medium could drop or simplify them.
 - Balance the reward amounts and prices after real players have tried them. The numbers live in `shared/src/config/progression.js` and `cosmetics.js`.
@@ -568,7 +617,7 @@ Follow-ups:
 - Lag compensation for abilities: the server judges hits where karts are on the server, not where the shooter saw them.
 - An idea for the owner: rewarded ads that give coins could come with the portal SDK in Phase 7.
 
-Current phase: Phase 6, Content Expansion. Part 6.1 (vehicle classes) is done and waits for the owner's review; 6.2 starts with the Volcano Core arena.
+Current phase: Phase 6, Content Expansion. Part 6.1 (vehicle classes) is done. In 6.2 the Volcano Core arena is done offline and waits for the owner's review.
 
 ## Known issues
 
@@ -622,6 +671,67 @@ Current phase: Phase 6, Content Expansion. Part 6.1 (vehicle classes) is done an
 23. **The multiplayer client library adds about 80 KB** gzipped to the game code.
 24. **The server does not check class unlocks.** Unlocks live in the browser profile (issue 15), so a player who edits their save can drive a class above their level online. Every class is a side-grade, so this gives no clear advantage. It needs server-side profiles (Phase 7).
 25. **Class balance is measured with bots only.** In 60 bot matches the Hover Runner averaged place 4.04 and the Speedster 4.89 (4.5 is even). Bots favour some classes (tight turns help them aim), and real players may not. Final tuning is part 6.6.
+
+## Test results (2026-12-24, Phase 6.2)
+
+Environment: the same machine and browser as Phase 5. Another program (a video render) kept 11 of the 12 CPU cores and the GPU busy during these runs, so frame rates are lower than in earlier phases; Neon Circuit and Volcano Core were measured back to back under the same load.
+
+**Unit tests:** `npx vitest run --no-file-parallelism` runs 181 tests in 12 files (162 in 11 after Phase 6.1). 180 passed. The client-prediction test in `server/test/room.test.js` drove 11.96 m where it needs more than 12 while the other program loaded the machine; run again on its own, the file passed 8 of 8.
+- `shared/test/volcano.test.js`, 19 new tests:
+  - Both arenas are registered, and an unknown arena id falls back to Neon Circuit.
+  - Layout: capsules and pods sit above solid ground and out of the lava; every spawn is on the floor, away from the lava and the vents; the navigation graph is connected, its ground nodes and walk links stay clear of the lava, and bots enter the Core only by a lift, a tile bridge or a launch deck, skipping closed ones.
+  - Lava burns and slows a kart in the moat, but not one on the floor beside it or on a bridge; a kart that stays in is destroyed with lava as the cause; a kart can drive out up the bank.
+  - Lift bridges keep a fixed cycle, half a cycle apart; they carry a kart down into the lava, and bots stop planning across one about to sink. They hold a phased kart up too.
+  - Tile bridges crack under a kart that stops on them, drop it into the lava, and rise again once it is gone; a kart crossing at speed gets across.
+  - Vents warn, then erupt: the blast burns a kart over the vent and throws it up, and leaves a kart beside the vent alone.
+  - Two full headless bot battles: more than 15 eliminations each, no kart standing still for 6 s, lava kills more than none and under 35 % of all deaths, bots spend over a minute in the Core and use the lifts and tile bridges. The same seed replays the same match.
+
+**Browser tests:** `npx playwright test` runs 36 tests: 25 desktop, 7 mobile and 4 online.
+- The full run took 6.4 minutes: 33 passed and 3 failed.
+  - "Title screen fits a landscape phone": the new Arena row pushed the buttons 14 px below the 360 px screen. Fixed (see the bugs below).
+  - Two online tests missed timing limits while the other program loaded the machine: the host saw the friend's kart 4.9 m from where the friend had it (the limit is 4 m), and a prediction error of 3.2 m with 150 ms of lag (the limit is 0.1 m).
+  - After the fix, the mobile and online projects ran again: all 11 passed.
+- New in Phase 6.2:
+
+  | Project | Test |
+  | --- | --- |
+  | desktop | New. Volcano Core is picked on the title and the live arena behind the menu is rebuilt; the Play label names it. The choice is kept after a reload. A bot battle on it has 8 karts, under 300 draw calls and within the triangle budget. Dropped into the north moat, the kart gets a `lavaEnter` event, lava damage and the LAVA! GET OUT toast. Back on the title, Neon Circuit can be picked again. |
+
+**Frame rate:** an eight-kart Bot Battle at 1280×720, the average of seconds 3–10 after the start (`perfcmp` script, same session).
+
+| Preset | Neon Circuit | Volcano Core |
+| --- | --- | --- |
+| High | 34 FPS, 147–206 draw calls, 151k triangles | 33 FPS, 125–214 draw calls, 118k triangles |
+| Medium | 44 FPS, 170–215 draw calls, 137k triangles | 45 FPS, 94–210 draw calls, 105k triangles |
+| Low | 60 FPS, 77–182 draw calls, 69k triangles | 59 FPS, 88–135 draw calls, 74k triangles |
+
+- Switching the arena on the title (building the arena and its Free Drive behind the menu) takes about 2.2 s.
+
+Screenshots inspected during Phase 6.2: the arena from above, the moat and its banks, a lift bridge, a tile bridge, the Core and reactor, a lava stream with its bridges, a launch deck, a vent, the horizon in two directions, a bot battle, a kart in the lava, every preset, and the title on Pixel 7 and iPhone 14 in landscape.
+
+**Balance:** 40 headless matches on Normal on Volcano Core with `node shared/tools/balance.js 40 normal volcano-core` (148 s), every class in 64 seats. An even class would average place 4.5.
+
+| Class | Average place | Wins | Takedowns | Deaths | Lava or vent deaths |
+| --- | --- | --- | --- | --- | --- |
+| Phantom | 4.31 | 12.5 % | 4.23 | 4.34 | 1.03 |
+| Bulldozer | 4.44 | 9.4 % | 4.31 | 3.83 | 0.86 |
+| Scrap Beast | 4.50 | 10.9 % | 3.86 | 3.45 | 0.63 |
+| Hover Runner | 4.52 | 17.2 % | 4.09 | 5.34 | 1.09 |
+| Speedster | 4.73 | 12.5 % | 3.80 | 4.92 | 1.23 |
+
+- About 35 eliminations a match, 7.7 of them (22 %) by lava or a vent. No kart fell out of the arena.
+- The classes are 0.42 places apart, closer than on Neon Circuit (0.85). The Speedster still trails, and it burns most often.
+
+**Build:** 2.13 MB gzipped in total (2.11 MB after Phase 6.1). The game code chunk is 220 KB (199 KB); Volcano Core adds about 20 KB.
+
+### Bugs found and fixed during Phase 6.2 testing
+
+- **Every arena crashed at startup.** A parameter of `buildGates` was named like the ring mesh declared inside it, so reading the colour hit the mesh before it existed. Found in the first browser run; the commit with the bug was never pushed.
+- **The title no longer fit a landscape phone.** The Arena row pushed the bottom buttons off a 360 px screen. On short screens the logo's box now hugs its letters (tilted at full width it took 57 px more than the letters), the menu is tighter, and the Play label leaves out the bot count and length. The menu now ends at 342 px on a Pixel 7 and at 322 px on an iPhone 14 in Safari (340 px tall), with the same logo size.
+- **The lava looked dark from a distance and white up close.** Its glowing seams averaged away in the distance, and the hot colour clipped near the camera. The shader now mixes broad flowing crust with seams, so it reads as molten at any distance.
+- **The basalt looked like tree bark.** The rock texture had vertical streaks; it is now made of blocks and strata, on jagged outlines instead of smooth columns.
+- **Two lava falls looked like searchlight beams,** so they were removed, and the searchlights on Volcano Core are warm white instead of red.
+- **The sky showed bright orange below the horizon** outside the stadium. A dark caldera floor now surrounds the arena.
 
 ## Test results (2026-12-24, Phase 6.1)
 

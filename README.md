@@ -2,13 +2,13 @@
 
 A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
 
-**Current state: Phase 6, content expansion, is in progress.** Its first part, five vehicle classes, is done. The game has three modes:
+**Current state: Phase 6, content expansion, is in progress.** Its first part, five vehicle classes, is done. The first new arena, Volcano Core, is built and waits for the owner's review. The game has three modes:
 
 - **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
 - **Online Battle:** the same match against real players on the game server, by Quick Play or in a private room. Empty seats can hold bots, always tagged BOT.
 - **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
 
-There are five vehicle classes that drive differently, four cosmetic bodies, and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
+There are five vehicle classes that drive differently, four cosmetic bodies, and two arenas (Neon Circuit and Volcano Core). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards, breakable barriers, lava, sinking and crumbling bridges and erupting vents all work.
 
 Phase 3 added the following:
 - Synthesised sound and music.
@@ -32,8 +32,9 @@ Phase 5 added the following:
 Phase 6 so far:
 - **Five vehicle classes:** Phantom, Speedster, Bulldozer, Hover Runner and Scrap Beast. Each has its own handling, speed, health and ramming, its own 3D kit, and unlocks with player level.
 - The garage opens on a Vehicles tab with six rating bars per class. Bots pick classes that suit their personality, and online every player drives the class they chose.
+- **Volcano Core,** the second arena: a lava moat round the reactor, lift bridges that sink on a timer, tile bridges that crumble, launch decks and erupting magma vents. Pick it on the title screen.
 
-More arenas, arena events, team modes and new abilities come next in Phase 6, and the portal SDK in Phase 7 (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+Three more arenas, arena events, team modes and new abilities come next in Phase 6, and the portal SDK in Phase 7 (see [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ## Requirements
 
@@ -104,6 +105,19 @@ The preset test runs a bot battle with eight karts and prints frame rate, draw c
 
 **Free Drive:** no timer, no bots and no damage. Use it to practise driving. It earns no XP or coins.
 
+## Arenas
+
+Pick the arena in the **Arena** row on the title screen. Bot Battle and Free Drive use it, and the choice is saved. Online rooms use Neon Circuit for now.
+
+- **Neon Circuit:** a neon stadium with sweeping arms, sliding blocks, breakable barriers and a skyway with jump platforms.
+- **Volcano Core:** a geothermal plant inside a caldera. A lava moat rings the reactor in the middle. The lava burns 30 health a second (in Free Drive it only slows you) and holds the kart back; the banks slope out, so you can always drive out. The ways into the Core:
+  - **Lift bridges** (east and west) sink into the lava every 14 s, stay under for 3 s and rise again. Their lamps go green when safe, flash yellow before sinking and turn red while under. One of the two is always up or about to be.
+  - **Crumbling bridges** (north and south): each tile cracks under a kart, falls into the lava and comes back about 6 s later, once nobody is over it.
+  - **Launch decks** (north and south) jump the moat through an energy gate.
+  - Or drive through the lava and pay for it.
+
+  Two lava streams cross the outer ring, each with two stone bridges. Four **magma vents** erupt in turn: the ground glows and rumbles for 2 s, then the vent burns and throws karts into the air. Two ability pods sit in vent mouths.
+
 ## Vehicle classes
 
 Every class is a side-grade: each is the best at something and pays for it elsewhere. Classes unlock with player level, never with coins. Cosmetics fit every class.
@@ -118,7 +132,7 @@ Every class is a side-grade: each is the best at something and pays for it elsew
 
 The garage bars (1 to 5) are worked out from the real tuning numbers against the other classes, so they never disagree with how a kart drives. The numbers live in `shared/src/config/vehicles.js`.
 
-To compare the classes in bot matches, run `node shared/tools/balance.js [matches] [difficulty]` (default 20 matches on normal). It plays headless eight-kart matches, rotates every class through every seat, and prints each class's average place, win rate, score, takedowns, deaths, damage and falls.
+To compare the classes in bot matches, run `node shared/tools/balance.js [matches] [difficulty] [arena]` (default 20 matches on normal in `neon-circuit`; the other arena is `volcano-core`). It plays headless eight-kart matches, rotates every class through every seat, and prints each class's average place, win rate, score, takedowns, deaths, damage, falls and deaths in lava or vents.
 
 ## Progression
 
@@ -211,7 +225,7 @@ Settings open from the title screen (in a dialog; Done or Esc closes it) and fro
 
 Sound starts after the first click, key press or touch, because browsers block audio until then. It pauses while the tab is hidden.
 
-Settings, including the bot difficulty, are saved in the browser's LocalStorage under `nitro-mayhem:settings:v1`.
+Settings, including the bot difficulty and the arena, are saved in the browser's LocalStorage under `nitro-mayhem:settings:v1`.
 
 | Preset | Pixel ratio cap | Shadows | Bloom | MSAA | Particles |
 | --- | --- | --- | --- | --- | --- |
@@ -232,7 +246,8 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
                    progression.js (levels, rewards, missions, achievements),
                    cosmetics.js (the garage catalogue)
   src/vehicle/     VehicleSim: suspension, grip, drift, nitro, recovery
-  src/physics/     Rapier setup, arena colliders, moving hazards, barriers
+  src/physics/     Rapier setup, arena colliders, moving hazards, barriers,
+                   lifts and crumbling tiles; ArenaHazards (lava and vents)
   src/sim/         Simulation: fixed 60 Hz step and game events
   src/combat/      CombatSystem (health, damage, destruction, respawn),
                    AbilitySystem (loadouts and the eight abilities), PickupSystem
@@ -264,8 +279,9 @@ client/   The browser game (Vite, Three.js, React for menus, Zustand for UI stat
                    recipes.js (every sound effect), EngineSound, Music, and
                    GameAudio (connects game events to sounds)
   src/rendering/   Renderer, post-processing, procedural textures and geometry
-  src/arenas/      Arena visuals, the stadium (stadium.js: crowd, towers, drones)
-                   and the city backdrop
+  src/arenas/      Arena visuals (ArenaView for Neon Circuit, VolcanoView; index.js
+                   picks one per arena), the stadium (stadium.js: crowd, towers,
+                   drones, a colour palette per arena) and the city backdrop
   src/vehicles/    Kart model built from parts (parts/: chassis, bodies, spoilers,
                    wheels, drivers, class kits and hover pods), the paint and decal shader, boost trail
                    colours, victory animations
