@@ -1,13 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { DEFAULT_VEHICLE_ID, LOADOUT, MS_TO_KMH, getVehicleConfig } from '@nitro/shared';
+import { DEFAULT_VEHICLE_ID, LOADOUT, MS_TO_KMH, VEHICLE_LIST, getVehicleConfig } from '@nitro/shared';
 import { KEY_HINTS } from '../config/controls.js';
 import { useGameStore } from './store.js';
 import { LobbyPanel, PingChip } from './OnlineUI.jsx';
 import AbilityIcon from './AbilityIcon.jsx';
 import ControlsCard from './ControlsCard.jsx';
 
-const cfg = getVehicleConfig(DEFAULT_VEHICLE_ID);
-const GAUGE_MAX_KMH = Math.round(cfg.engine.maxSpeed * cfg.boost.speedMultiplier * MS_TO_KMH);
+// One scale for every class (the fastest boosted speed), so classes compare at a glance.
+const GAUGE_MAX_KMH = Math.round(Math.max(...VEHICLE_LIST.map((c) => c.engine.maxSpeed * c.boost.speedMultiplier)) * MS_TO_KMH);
 const NITRO_SEGMENTS = 12;
 const TIER_CLASS = ['t0', 't1', 't2', 't3'];
 
@@ -71,7 +71,7 @@ function NitroMeter({ nitro, active }) {
   );
 }
 
-function DriftMeter({ hud }) {
+function DriftMeter({ hud, cfg }) {
   const { drifting, driftTier, driftCharge, comboCount, comboPoints, comboTimer } = hud;
   if (!drifting && comboCount === 0) return null;
   const tiers = cfg.drift.tierCharge;
@@ -337,6 +337,7 @@ export default function Hud({ game }) {
   const info = useGameStore((s) => s.matchInfo);
   const combat = hud.combat;
   const lowHealth = combat && hud.alive && hud.health <= hud.maxHealth * 0.35;
+  const cfg = getVehicleConfig(info.vehicle ?? DEFAULT_VEHICLE_ID);
   return (
     <div className={`hud ${touchMode ? 'touch' : ''} ${combat ? 'combat' : ''}`}>
       {lowHealth && <div className="vignette" aria-hidden="true" />}
@@ -374,7 +375,7 @@ export default function Hud({ game }) {
         </div>
       )}
       <div className="hud-bottom-center">
-        <DriftMeter hud={hud} />
+        <DriftMeter hud={hud} cfg={cfg} />
         {/* On touch screens the ability buttons carry the loadout instead. */}
         {combat && hud.alive && !touchMode && <AbilityBar hud={hud} game={game} touchMode={touchMode} />}
       </div>

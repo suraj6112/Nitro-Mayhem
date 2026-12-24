@@ -58,16 +58,27 @@ export const BOT_DIFFICULTY_IDS = Object.freeze(Object.keys(BOT_DIFFICULTY));
 export const DEFAULT_BOT_DIFFICULTY = 'normal';
 
 // aggression: how readily it picks a fight. collect: how much it values pickups.
-// fleeHealth: health below which it disengages. weakBias: preference for hurt targets.
-// ramBias: likes to close in and hit. stunts: takes jumps and gates when roaming.
+// fleeHealth: health (percent of the class maximum) below which it disengages.
+// weakBias: preference for hurt targets. ramBias: likes to close in and hit.
+// stunts: takes jumps and gates when roaming. vehicles: the classes it likes to drive.
 export const BOT_PERSONALITIES = Object.freeze({
-  brawler: { id: 'brawler', aggression: 0.95, collect: 0.3, fleeHealth: 15, weakBias: 0.2, ramBias: 0.9, stunts: 0.2 },
-  hunter: { id: 'hunter', aggression: 0.85, collect: 0.4, fleeHealth: 25, weakBias: 0.9, ramBias: 0.3, stunts: 0.2 },
-  collector: { id: 'collector', aggression: 0.45, collect: 0.95, fleeHealth: 40, weakBias: 0.5, ramBias: 0.2, stunts: 0.4 },
-  stuntman: { id: 'stuntman', aggression: 0.6, collect: 0.5, fleeHealth: 30, weakBias: 0.3, ramBias: 0.4, stunts: 0.95 },
-  trickster: { id: 'trickster', aggression: 0.65, collect: 0.6, fleeHealth: 35, weakBias: 0.6, ramBias: 0.3, stunts: 0.5 },
-  tank: { id: 'tank', aggression: 0.75, collect: 0.4, fleeHealth: 5, weakBias: 0.2, ramBias: 0.7, stunts: 0.1 },
+  brawler: { id: 'brawler', aggression: 0.95, collect: 0.3, fleeHealth: 15, weakBias: 0.2, ramBias: 0.9, stunts: 0.2, vehicles: ['bulldozer', 'scrap-beast'] },
+  hunter: { id: 'hunter', aggression: 0.85, collect: 0.4, fleeHealth: 25, weakBias: 0.9, ramBias: 0.3, stunts: 0.2, vehicles: ['phantom', 'speedster'] },
+  collector: { id: 'collector', aggression: 0.45, collect: 0.95, fleeHealth: 40, weakBias: 0.5, ramBias: 0.2, stunts: 0.4, vehicles: ['speedster', 'hover-runner'] },
+  stuntman: { id: 'stuntman', aggression: 0.6, collect: 0.5, fleeHealth: 30, weakBias: 0.3, ramBias: 0.4, stunts: 0.95, vehicles: ['hover-runner', 'speedster'] },
+  trickster: { id: 'trickster', aggression: 0.65, collect: 0.6, fleeHealth: 35, weakBias: 0.6, ramBias: 0.3, stunts: 0.5, vehicles: ['hover-runner', 'phantom'] },
+  tank: { id: 'tank', aggression: 0.75, collect: 0.4, fleeHealth: 5, weakBias: 0.2, ramBias: 0.7, stunts: 0.1, vehicles: ['scrap-beast', 'bulldozer'] },
 });
+
+// A bot drives one of its personality's favourite classes this often, else any class.
+const FAVOURITE_CHANCE = 0.75;
+
+/** The class a bot drives this match, from its personality and a random generator. */
+export function pickBotVehicle(personality, rng, all) {
+  const likes = BOT_PERSONALITIES[personality]?.vehicles ?? [];
+  const pool = likes.length && rng() < FAVOURITE_CHANCE ? likes : all;
+  return pool[Math.floor(rng() * pool.length)];
+}
 
 // Original robot names and paint jobs. The match picks seven at random.
 export const BOT_ROSTER = Object.freeze([

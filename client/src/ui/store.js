@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { applyMatch, equip, purchase, refreshMissions } from '@nitro/shared';
+import { applyMatch, equip, purchase, refreshMissions, selectVehicle } from '@nitro/shared';
 import { loadProfile, saveProfile } from '../storage/profile.js';
 import { loadSettings, saveSettings } from '../storage/settings.js';
 import { isTouchDevice } from '../config/graphics.js';
@@ -120,6 +120,13 @@ export const useGameStore = create((set, get) => ({
   /** Equips an owned cosmetic. Returns { ok, reason }. */
   equipItem: (id) => {
     const result = equip(get().profile, id);
+    if (result.ok) get().setProfile(result.profile);
+    return result;
+  },
+
+  /** Picks the vehicle class the player drives. Returns { ok, reason }. */
+  chooseVehicle: (id) => {
+    const result = selectVehicle(get().profile, id);
     if (result.ok) get().setProfile(result.profile);
     return result;
   },

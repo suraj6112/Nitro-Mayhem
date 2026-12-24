@@ -22,8 +22,13 @@ const C = KART_COLORS;
 // Lower body panels get a darker shade of the paint, the middle band a little less.
 const shade = (y) => (y < -0.06 ? 0.42 : y < 0.02 ? 0.7 : 1);
 
-/** Parts shared by every body: cockpit tub, seat, undertray, suspension and steering. */
+/**
+ * Parts shared by every body: cockpit tub, seat, undertray, suspension and steering.
+ * Built in body space: the model scales the body group by the class's scale, so the
+ * wheel positions are divided by it here.
+ */
 export function buildChassis(cfg) {
+  const s = cfg.model?.scale ?? 1;
   const t = new PartList();
   t.add(loft([
     { z: -0.42, hw: 0.27, bottom: 0.12, top: 0.2 },
@@ -33,11 +38,14 @@ export function buildChassis(cfg) {
   t.add(box(1.0, 0.04, 2.7, 0, -0.29, -0.05), C.carbon);
   // Suspension: upper and lower arms to every wheel hub.
   const wc = cfg.wheels;
-  const hubY = wc.y - cfg.suspension.restLength * 0.6;
-  for (const z of [wc.zFront, wc.zRear]) {
-    for (const s of [-1, 1]) {
-      const hx = s * (wc.x - wc.width * 0.45);
-      const inner = s * 0.38;
+  const hubY = (wc.y - cfg.suspension.restLength * 0.6) / s;
+  // Hover pods hang from their own pylons (see kits.js); wheels get wishbones.
+  const arms = !cfg.model?.hover;
+  for (const zw of arms ? [wc.zFront, wc.zRear] : []) {
+    const z = zw / s;
+    for (const side of [-1, 1]) {
+      const hx = side * (wc.x - wc.width * 0.45) / s;
+      const inner = side * 0.38;
       t.add(strut([inner, 0.0, z - 0.14], [hx, hubY + 0.08, z], 0.022), C.carbon);
       t.add(strut([inner, 0.0, z + 0.14], [hx, hubY + 0.08, z], 0.022), C.carbon);
       t.add(strut([inner, -0.2, z], [hx, hubY - 0.06, z], 0.026), C.carbon);

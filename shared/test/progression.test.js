@@ -7,9 +7,10 @@ import {
 } from '../src/config/progression.js';
 import { levelInfo, xpForLevel, xpToNext } from '../src/progression/levels.js';
 import {
-  applyMatch, createProfile, dayKey, drawMissions, equip, isOwned, matchRewards, purchase, refreshMissions,
-  sanitizeProfile, weekKey,
+  applyMatch, createProfile, dayKey, drawMissions, equip, isOwned, isVehicleUnlocked, matchRewards, purchase,
+  refreshMissions, sanitizeProfile, selectVehicle, weekKey,
 } from '../src/progression/profile.js';
+import { VEHICLES, VEHICLE_LIST } from '../src/config/vehicles.js';
 import { MatchSession, PLAYER_ID } from '../src/match/MatchSession.js';
 import { seededRandom } from '../src/math.js';
 
@@ -228,7 +229,49 @@ describe('buying and equipping', () => {
   });
 });
 
+describe('vehicle classes', () => {
+  it('a new player drives the Phantom and unlocks the other classes by level', () => {
+    const p = createProfile();
+    expect(p.vehicle).toBe('phantom');
+    for (const v of VEHICLE_LIST) {
+      expect(isVehicleUnlocked(p, v.id), v.id).toBe(v.unlockLevel <= 1);
+      const at = { ...p, xp: xpForLevel(v.unlockLevel) };
+      expect(isVehicleUnlocked(at, v.id), v.id).toBe(true);
+      const before = { ...p, xp: xpForLevel(v.unlockLevel) - 1 };
+      if (v.unlockLevel > 1) expect(isVehicleUnlocked(before, v.id), v.id).toBe(false);
+    }
+    expect(isVehicleUnlocked(p, 'hovercraft')).toBe(false);
+  });
+
+  it('selects only unlocked classes', () => {
+    const p = createProfile();
+    expect(selectVehicle(p, 'bulldozer')).toMatchObject({ ok: false, reason: 'level' });
+    expect(selectVehicle(p, 'nope')).toMatchObject({ ok: false, reason: 'unknown' });
+    const levelled = { ...p, xp: xpForLevel(VEHICLES.bulldozer.unlockLevel) };
+    const r = selectVehicle(levelled, 'bulldozer');
+    expect(r.ok).toBe(true);
+    expect(r.profile.vehicle).toBe('bulldozer');
+    expect(levelled.vehicle).toBe('phantom');
+  });
+
+  it('a level-up lists the classes it unlocks', () => {
+    const level = VEHICLES.speedster.unlockLevel;
+    const p = { ...refreshMissions(createProfile(), DAY), xp: xpForLevel(level) - 10 };
+    const { summary } = applyMatch(p, report(), DAY);
+    expect(summary.levelAfter).toBeGreaterThanOrEqual(level);
+    expect(summary.unlocks).toContainEqual({ id: 'speedster', name: 'Speedster', category: 'vehicle', reason: `Level ${level}` });
+  });
+});
+
 describe('stored profiles', () => {
+  it('keeps a stored class only when it is known and unlocked', () => {
+    const level = VEHICLES['scrap-beast'].unlockLevel;
+    expect(sanitizeProfile({ xp: xpForLevel(level), vehicle: 'scrap-beast' }).vehicle).toBe('scrap-beast');
+    expect(sanitizeProfile({ xp: 0, vehicle: 'scrap-beast' }).vehicle).toBe('phantom');
+    expect(sanitizeProfile({ xp: xpForLevel(level), vehicle: 'monster' }).vehicle).toBe('phantom');
+    expect(sanitizeProfile({ xp: xpForLevel(level) }).vehicle).toBe('phantom');
+  });
+
   it('survive a save and load unchanged', () => {
     const played = applyMatch(createProfile(), report({ rank: 1, won: true }, { wins: 1, eliminations: 3 }), DAY).profile;
     const bought = purchase({ ...played, coins: 900 }, 'mesh').profile;

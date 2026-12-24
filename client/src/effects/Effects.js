@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { COMBAT } from '@nitro/shared';
 import { ParticlePool } from './ParticlePool.js';
 import { SkidMarks } from './SkidMarks.js';
 
@@ -82,8 +81,10 @@ export class Effects {
     const slipping = vehicle.drifting || Math.abs(vehicle.lateralSpeed) > 4 || (vehicle.braking && Math.abs(vehicle.forwardSpeed) > 7);
     const emit = this.emitterFor(vehicle);
 
+    // Hover pods leave no tyre marks (their thrusters still kick up dust).
+    const tyres = !vehicle.cfg.model?.hover;
     vehicle.wheels.forEach((w, i) => {
-      const active = w.grounded && slipping && (i >= 2 || Math.abs(vehicle.lateralSpeed) > 6);
+      const active = tyres && w.grounded && slipping && (i >= 2 || Math.abs(vehicle.lateralSpeed) > 6);
       this.skids.add(base + i, w.contact, w.normal, active);
     });
     if (far) return;
@@ -139,7 +140,7 @@ export class Effects {
     }
 
     // Damage: grey smoke from the engine when hurt, black smoke and flames when nearly destroyed.
-    const health = vehicle.health / COMBAT.health.max;
+    const health = vehicle.health / vehicle.maxHealth;
     if (health < DAMAGE_SMOKE_AT) {
       this.fwd.set(0, 0, -1).applyQuaternion(kartView.root.quaternion);
       const burning = health < DAMAGE_FIRE_AT;

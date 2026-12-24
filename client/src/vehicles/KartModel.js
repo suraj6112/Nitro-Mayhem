@@ -3,14 +3,16 @@ import { getCosmetic, sanitizeLook } from '@nitro/shared';
 import { glowTexture } from '../rendering/textures.js';
 import { BODY_BUILDERS, KART_COLORS, buildChassis } from './parts/bodies.js';
 import { buildHead, buildTorso } from './parts/drivers.js';
+import { buildHoverPod, buildKit } from './parts/kits.js';
 import { mergeKeep } from './parts/shapes.js';
 import { buildSpoiler } from './parts/spoilers.js';
 import { buildWheel } from './parts/wheels.js';
 import { createPaintMaterial } from './paintMaterial.js';
 
-// Procedural low-poly kart, assembled from parts picked by the kart's look (body,
-// spoiler, wheels, driver, decal). Local frame matches the physics body: forward is -Z,
-// right is +X, origin at the chassis centre.
+// Procedural low-poly kart, assembled from its vehicle class (size, class kit, wheels
+// or hover pods) and the parts picked by its look (body, spoiler, wheels, driver,
+// decal). Local frame matches the physics body: forward is -Z, right is +X, origin at
+// the chassis centre.
 //
 // Parts are built once and kept. The merged meshes of one combination (body + spoiler +
 // driver) are shared by every kart that uses it and freed when the last one goes.
@@ -35,15 +37,16 @@ function acquireAssembly(cfg, look) {
   if (!entry) {
     const body = bodyParts(look.body);
     const chassis = cached(`chassis:${cfg.id}`, () => buildChassis(cfg));
+    const kit = cached(`kit:${cfg.id}`, () => buildKit(cfg.model?.kit));
     const spoiler = cached(`spoiler:${look.body}:${look.spoiler}`, () => buildSpoiler(look.spoiler, body.mount));
     const driver = getCosmetic(look.driver);
     const torso = cached(`torso:${driver.id}`, () => buildTorso(driver));
     entry = {
       key,
       users: 0,
-      paint: mergeKeep([body.paint, spoiler.paint]),
-      trim: mergeKeep([chassis, body.trim, spoiler.trim, torso]),
-      glow: mergeKeep([body.glow, spoiler.glow]),
+      paint: mergeKeep([body.paint, spoiler.paint, kit?.paint]),
+      trim: mergeKeep([chassis, body.trim, spoiler.trim, torso, kit?.trim]),
+      glow: mergeKeep([body.glow, spoiler.glow, kit?.glow]),
       tail: body.tail,
       exhaust: body.exhaust,
       exhausts: body.exhausts,
@@ -64,7 +67,9 @@ function releaseAssembly(entry) {
 }
 
 const headParts = (driver) => cached(`head:${driver.id}`, () => buildHead(driver));
-const wheelParts = (cfg, item) => cached(`wheel:${cfg.id}:${item.id}`, () => buildWheel(item, cfg.wheels.radius, cfg.wheels.width));
+const wheelParts = (cfg, item) => cached(`wheel:${cfg.id}:${item.id}`, () => (cfg.model?.hover
+  ? buildHoverPod(item, cfg.wheels.radius)
+  : buildWheel(item, cfg.wheels.radius, cfg.wheels.width)));
 
 // Materials without per-kart state are shared by every kart (one set per environment map).
 const sharedMaterials = new Map();
@@ -106,6 +111,9 @@ export function createKartModel(cfg, { paint = '#ff6a1a', finish = 'gloss', look
   const rig = new THREE.Group();
   root.add(rig);
   const body = new THREE.Group();
+  // Bigger and smaller classes: the shell, pilot and kit scale; wheels sit at the class's mounts.
+  const scale = cfg.model?.scale ?? 1;
+  body.scale.setScalar(scale);
   rig.add(body);
 
   const paintMat = createPaintMaterial({ color: paint, finish, decal: getCosmetic(fullLook.decal), envMap });
@@ -165,7 +173,10 @@ export function createKartModel(cfg, { paint = '#ff6a1a', finish = 'gloss', look
   });
   const underglow = new THREE.Mesh(underglowGeometry, underglowMat);
   underglow.rotation.x = -Math.PI / 2;
-  underglow.position.y = -0.56;
+  // Just above the ground under this class's wheels (or pods).
+  underglow.position.y = wc.y - cfg.suspension.restLength * 0.6 - wc.radius + 0.05;
+  underglow.scale.setScalar(cfg.model?.hover ? scale * 1.15 : scale);
+  if (cfg.model?.hover) underglowMat.opacity = 1;
   underglow.renderOrder = 3;
   rig.add(underglow);
 
@@ -179,6 +190,8 @@ export function createKartModel(cfg, { paint = '#ff6a1a', finish = 'gloss', look
     head,
     wheels,
     look: fullLook,
+    hover: !!cfg.model?.hover,
+    scale,
     exhausts: assembly.exhausts,
     materials: { paint: paintMat, tail: tailMat, exhaust: exhaustMat, underglow: underglowMat },
     ownMaterials,

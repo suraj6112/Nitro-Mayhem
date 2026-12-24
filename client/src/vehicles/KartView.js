@@ -76,7 +76,8 @@ export class KartView {
     }
     this.bubbleMat = createBubbleMaterial();
     this.bubble = new THREE.Mesh(bubbleGeometry, this.bubbleMat);
-    this.bubble.scale.set(1.55, 1.05, 2.05);
+    const size = this.model.scale;
+    this.bubble.scale.set(1.55 * size, 1.05 * size, 2.05 * size);
     this.bubble.position.y = 0.2;
     this.bubble.visible = false;
     this.bubble.renderOrder = 9;
@@ -173,7 +174,9 @@ export class KartView {
         this.wheelRate[i] = math.damp(this.wheelRate[i], airTarget, 1.5, dt);
       }
       this.wheelSpin[i] -= this.wheelRate[i] * dt;
-      view.spin.rotation.x = this.wheelSpin[i];
+      // Hover pods do not roll: they lean into the direction of travel instead.
+      if (this.model.hover) view.spin.rotation.x = math.clamp(-v.forwardSpeed * 0.008, -0.2, 0.2);
+      else view.spin.rotation.x = this.wheelSpin[i];
     });
     const steerTarget = v.drifting
       ? v.driftDir * 0.32 - v.steerSmooth * 0.12
@@ -202,7 +205,8 @@ export class KartView {
     if (this.hop === 0 && this.hopVel < 0) this.hopVel = 0;
     const body = this.model.body;
     body.rotation.set(this.pitch, 0, -this.roll);
-    body.position.y = this.hop;
+    // A hovering kart bobs gently on its thrusters.
+    body.position.y = this.hop + (this.model.hover ? Math.sin(this.time * 2.6) * 0.03 : 0);
 
     // Pilot: looks into the turn (into the slide when drifting), leans with the body,
     // rocks back under acceleration and nods on a hard landing.

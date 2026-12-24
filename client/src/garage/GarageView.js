@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { DEFAULT_VEHICLE_ID, VEHICLES, getCosmetic, math, sanitizeLook } from '@nitro/shared';
+import { DEFAULT_VEHICLE_ID, VEHICLES, getCosmetic, math, sanitizeLook, sanitizeVehicleId } from '@nitro/shared';
 import { CombatView } from '../effects/CombatView.js';
 import { Effects } from '../effects/Effects.js';
 import { glowTexture } from '../rendering/textures.js';
@@ -20,8 +20,9 @@ const TRAIL_CYCLE = 3.2;
 const BG = '#070a18';
 const THUMB_W = 192;
 const THUMB_H = 144;
-// Item cards in these categories show a small 3D render of the kart wearing the item.
-export const THUMB_CATEGORIES = new Set(['body', 'spoiler', 'decal', 'driver']);
+// Item cards in these categories show a small 3D render of the kart wearing the item
+// (or, for vehicles, of each class in the player's look).
+export const THUMB_CATEGORIES = new Set(['vehicle', 'body', 'spoiler', 'decal', 'driver']);
 
 function floorTexture() {
   const size = 1024;
@@ -191,11 +192,11 @@ export class GarageView {
   }
 
   /** Opens the garage on a look. */
-  show(look) {
+  show(look, vehicle = DEFAULT_VEHICLE_ID) {
     if (!this.built) this.build();
     this.active = true;
     this.idle = 0;
-    this.setLook(look);
+    this.setLook(look, vehicle);
     this.setFocus(this.focus);
   }
 
@@ -206,13 +207,15 @@ export class GarageView {
     this.combat.clear();
   }
 
-  /** Shows a (possibly not owned) look on the turntable. */
-  setLook(look) {
+  /** Shows a (possibly not owned) look on a (possibly locked) vehicle class on the turntable. */
+  setLook(look, vehicle = this.cfg.id) {
     const full = sanitizeLook(look);
-    const key = JSON.stringify(full);
+    const cfg = VEHICLES[sanitizeVehicleId(vehicle)];
+    const key = `${cfg.id}|${JSON.stringify(full)}`;
     if (key === this.lookKey && this.model) return;
     this.lookKey = key;
     this.look = full;
+    this.cfg = cfg;
     this.model?.dispose();
     const paint = getCosmetic(full.paint);
     this.model = createKartModel(this.cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
@@ -379,15 +382,16 @@ export class GarageView {
    * A small picture (data URL) of the kart in a look, framed for the category: the
    * whole kart, its tail for spoilers, the pilot's head for drivers. Cached.
    */
-  thumbnail(look, category) {
+  thumbnail(look, category, vehicle = this.cfg.id) {
     const full = sanitizeLook(look);
-    const key = `${category}|${JSON.stringify(full)}`;
+    const cfg = VEHICLES[sanitizeVehicleId(vehicle)];
+    const key = `${category}|${cfg.id}|${JSON.stringify(full)}`;
     const hit = this.thumbs?.get(key);
     if (hit) return hit;
     if (this.renderer.contextLost) return null;
     if (!this.thumbScene) this.buildThumbs();
     const paint = getCosmetic(full.paint);
-    const model = createKartModel(this.cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
+    const model = createKartModel(cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
     this.thumbScene.add(model.root);
     const cam = this.thumbCam;
     if (category === 'driver') {

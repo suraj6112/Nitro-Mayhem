@@ -1,7 +1,9 @@
 import { SIM_DT } from '../constants.js';
-import { DEFAULT_VEHICLE_ID } from '../config/vehicles.js';
+import { VEHICLE_IDS, sanitizeVehicleId } from '../config/vehicles.js';
 import { MATCH_MODES } from '../config/match.js';
-import { BOT_DIFFICULTY, BOT_ROSTER, PLAYER_PAINT, DEFAULT_BOT_DIFFICULTY } from '../config/bots.js';
+import {
+  BOT_DIFFICULTY, BOT_ROSTER, PLAYER_PAINT, DEFAULT_BOT_DIFFICULTY, pickBotVehicle,
+} from '../config/bots.js';
 import { NEON_CIRCUIT } from '../config/arenas/neonCircuit.js';
 import { seededRandom } from '../math.js';
 import { Simulation } from '../sim/Simulation.js';
@@ -35,6 +37,7 @@ export class MatchSession {
   static async create({
     arena = NEON_CIRCUIT, mode = 'botBattle', seed = 1, difficulty = DEFAULT_BOT_DIFFICULTY,
     playerName = 'You', playerPaint = PLAYER_PAINT, playerLook = DEFAULT_LOOK, playerIsBot = false,
+    playerVehicle = 'phantom', botVehicle = null,
   } = {}) {
     const modeCfg = MATCH_MODES[mode];
     if (!modeCfg) throw new Error(`Unknown mode "${mode}"`);
@@ -42,16 +45,26 @@ export class MatchSession {
     const rng = seededRandom((seed ^ 0x5bd1e995) >>> 0);
     const spawnOrder = mode === 'freeDrive' ? arena.spawns.map((_, i) => i) : shuffle(arena.spawns.map((_, i) => i), rng);
 
-    const participants = [{ id: PLAYER_ID, name: playerName, isBot: false, paint: playerPaint, look: sanitizeLook(playerLook) }];
-    sim.addVehicle(DEFAULT_VEHICLE_ID, spawnOrder[0], PLAYER_ID);
+    const playerClass = sanitizeVehicleId(playerVehicle);
+    const participants = [{
+      id: PLAYER_ID, name: playerName, isBot: false, paint: playerPaint, look: sanitizeLook(playerLook), vehicle: playerClass,
+    }];
+    sim.addVehicle(playerClass, spawnOrder[0], PLAYER_ID);
     const roster = shuffle(BOT_ROSTER, rng).slice(0, modeCfg.bots);
     // Bots wear cosmetics from the whole catalogue. A separate generator keeps the
     // simulation's random choices the same as before cosmetics existed.
     const lookRng = seededRandom((seed ^ 0x1b873593) >>> 0);
+    // Bots drive classes their personality likes. Tests can set `botVehicle`: one class
+    // for every bot, or a list handed out in turn.
+    const vehicleRng = seededRandom((seed ^ 0x68e31da4) >>> 0);
+    const forced = (i) => (Array.isArray(botVehicle) ? botVehicle[i % botVehicle.length] : botVehicle);
     roster.forEach((bot, i) => {
       const id = `bot-${i + 1}`;
-      sim.addVehicle(DEFAULT_VEHICLE_ID, spawnOrder[(i + 1) % spawnOrder.length], id);
-      participants.push({ id, name: bot.name, isBot: true, paint: bot.paint, personality: bot.personality, look: randomLook(lookRng) });
+      const vehicle = botVehicle ? sanitizeVehicleId(forced(i)) : pickBotVehicle(bot.personality, vehicleRng, VEHICLE_IDS);
+      sim.addVehicle(vehicle, spawnOrder[(i + 1) % spawnOrder.length], id);
+      participants.push({
+        id, name: bot.name, isBot: true, paint: bot.paint, personality: bot.personality, look: randomLook(lookRng), vehicle,
+      });
     });
 
     // Let every kart settle on its springs before the countdown.

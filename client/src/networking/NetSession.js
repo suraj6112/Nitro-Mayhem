@@ -1,6 +1,7 @@
 import {
   ABILITIES, DEFAULT_LOOK, DEFAULT_VEHICLE_ID, LOCAL_FORWARD, LOCAL_RIGHT, LOCAL_UP, NET, ONLINE_MODE, PHASES,
-  PLAYER_ID, SIM_DT, SLOT_IDS, Simulation, applyOwnState, math as M, quantizeInput, readSnapshot, sanitizeLook,
+  PLAYER_ID, SIM_DT, SLOT_IDS, Simulation, applyOwnState, getVehicleConfig, math as M, quantizeInput, readSnapshot,
+  sanitizeLook, sanitizeVehicleId,
 } from '@nitro/shared';
 
 // Own-kart events the client already made by predicting its kart: the server's
@@ -86,7 +87,7 @@ export class NetSession {
 
     this.participants = SLOT_IDS.map((sid, i) => ({
       id: this.vehicles[i].id, seat: i, kind: 'empty', name: '', isBot: false, paint: '#ffffff', look: { ...DEFAULT_LOOK },
-      connected: true, epoch: -1,
+      vehicle: DEFAULT_VEHICLE_ID, connected: true, epoch: -1,
     }));
     this.seatChanges = [];
     this.match = new NetMatch(this);
@@ -541,6 +542,10 @@ export class NetSession {
         look = DEFAULT_LOOK;
       }
       p.look = sanitizeLook(look);
+      // The seat's kart takes its occupant's class, as on the server: the same handling
+      // for prediction, and the same size for collisions with it.
+      p.vehicle = sanitizeVehicleId(s.vehicle);
+      this.vehicles[i].setConfig(getVehicleConfig(p.vehicle));
       st.name = p.name;
       st.isBot = p.isBot;
       st.paint = p.paint;

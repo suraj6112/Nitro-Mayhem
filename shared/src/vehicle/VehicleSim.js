@@ -46,63 +46,17 @@ export class VehicleSim {
     this.mass = cfg.chassis.mass;
 
     const R = sim.R;
-    const ch = cfg.chassis;
-    const [hx, hy, hz] = ch.halfExtents;
-    const [sx, sy, sz] = ch.inertiaScale;
-    const w = hx * 2;
-    const h = hy * 2;
-    const l = hz * 2;
-    const m = ch.mass;
-    const inertia = {
-      x: (m / 12) * (h * h + l * l) * sx,
-      y: (m / 12) * (w * w + l * l) * sy,
-      z: (m / 12) * (w * w + h * h) * sz,
-    };
-
     this.body = sim.world.createRigidBody(
       R.RigidBodyDesc.dynamic()
         .setTranslation(spawn.x, spawn.y, spawn.z)
         .setRotation(M.quatFromYaw(spawn.yaw))
         .setCcdEnabled(true)
-        .setCanSleep(false)
-        .setLinearDamping(ch.linearDamping)
-        .setAngularDamping(ch.angularDamping),
+        .setCanSleep(false),
     );
-
-    const r = ch.roundness;
-    this.collider = sim.world.createCollider(
-      R.ColliderDesc.roundCuboid(hx - r, hy - r, hz - r, r)
-        .setMassProperties(m, { x: 0, y: ch.centerOfMassY, z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 })
-        .setFriction(ch.friction)
-        .setFrictionCombineRule(R.CoefficientCombineRule.Min)
-        .setRestitution(ch.restitution)
-        .setRestitutionCombineRule(R.CoefficientCombineRule.Max)
-        .setCollisionGroups(interactionGroups(GROUP.VEHICLE))
-        .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
-        .setContactForceEventThreshold((m * 1.5) / SIM_DT),
-      this.body,
-    );
-    sim.registerCollider(this.collider, { kind: 'vehicle', vehicle: this });
-
+    this.collider = null;
     this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.rayFlags = R.QueryFilterFlags.EXCLUDE_SENSORS;
-
-    const wc = cfg.wheels;
-    this.wheels = [
-      { id: 'fl', front: true, side: -1, mount: M.v3(-wc.x, wc.y, wc.zFront) },
-      { id: 'fr', front: true, side: 1, mount: M.v3(wc.x, wc.y, wc.zFront) },
-      { id: 'rl', front: false, side: -1, mount: M.v3(-wc.x, wc.y, wc.zRear) },
-      { id: 'rr', front: false, side: 1, mount: M.v3(wc.x, wc.y, wc.zRear) },
-    ].map((wheel) => ({
-      ...wheel,
-      grounded: false,
-      compression: 0,
-      springLength: cfg.suspension.restLength,
-      force: 0,
-      origin: M.v3(),
-      contact: M.v3(),
-      normal: M.v3(0, 1, 0),
-    }));
+    this.build(cfg);
 
     this.prevPos = M.v3();
     this.prevRot = { x: 0, y: 0, z: 0, w: 1 };
@@ -121,9 +75,87 @@ export class VehicleSim {
     this.snapshot(true);
   }
 
+  /**
+   * Chassis collider, mass, damping and wheels from a vehicle config. Called once by
+   * the constructor, and by setConfig when a seat's kart changes class online.
+   */
+  build(cfg) {
+    const R = this.sim.R;
+    const ch = cfg.chassis;
+    const [hx, hy, hz] = ch.halfExtents;
+    const [sx, sy, sz] = ch.inertiaScale;
+    const w = hx * 2;
+    const h = hy * 2;
+    const l = hz * 2;
+    const m = ch.mass;
+    const inertia = {
+      x: (m / 12) * (h * h + l * l) * sx,
+      y: (m / 12) * (w * w + l * l) * sy,
+      z: (m / 12) * (w * w + h * h) * sz,
+    };
+    this.cfg = cfg;
+    this.mass = m;
+    const body = this.body;
+    body.setLinearDamping(ch.linearDamping);
+    body.setAngularDamping(ch.angularDamping);
+    body.setGravityScale(ch.gravityScale ?? 1, true);
+
+    const r = ch.roundness;
+    this.collider = this.sim.world.createCollider(
+      R.ColliderDesc.roundCuboid(hx - r, hy - r, hz - r, r)
+        .setMassProperties(m, { x: 0, y: ch.centerOfMassY, z: 0 }, inertia, { x: 0, y: 0, z: 0, w: 1 })
+        .setFriction(ch.friction)
+        .setFrictionCombineRule(R.CoefficientCombineRule.Min)
+        .setRestitution(ch.restitution)
+        .setRestitutionCombineRule(R.CoefficientCombineRule.Max)
+        .setCollisionGroups(this.phased ? interactionGroups(GROUP.PHASED, GROUP.STATIC) : interactionGroups(GROUP.VEHICLE))
+        .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
+        .setContactForceEventThreshold((m * 1.5) / SIM_DT),
+      body,
+    );
+    this.sim.registerCollider(this.collider, { kind: 'vehicle', vehicle: this });
+
+    const wc = cfg.wheels;
+    this.wheels = [
+      { id: 'fl', front: true, side: -1, mount: M.v3(-wc.x, wc.y, wc.zFront) },
+      { id: 'fr', front: true, side: 1, mount: M.v3(wc.x, wc.y, wc.zFront) },
+      { id: 'rl', front: false, side: -1, mount: M.v3(-wc.x, wc.y, wc.zRear) },
+      { id: 'rr', front: false, side: 1, mount: M.v3(wc.x, wc.y, wc.zRear) },
+    ].map((wheel) => ({
+      ...wheel,
+      grounded: false,
+      compression: 0,
+      springLength: cfg.suspension.restLength,
+      force: 0,
+      origin: M.v3(),
+      contact: M.v3(),
+      normal: M.v3(0, 1, 0),
+    }));
+  }
+
+  /**
+   * Switches the kart to another class: new chassis and handling, same body and id.
+   * Health is capped at the new maximum. Nothing happens for the class it already has.
+   */
+  setConfig(cfg) {
+    if (cfg === this.cfg) return;
+    this.sim.unregisterCollider(this.collider);
+    this.sim.world.removeCollider(this.collider, false);
+    this.build(cfg);
+    // Otherwise the body keeps the old collider's mass until the next step.
+    this.body.recomputeMassPropertiesFromColliders();
+    this.health = Math.min(this.health, this.maxHealth);
+    this.nitro = Math.min(this.nitro, 1);
+  }
+
+  /** Full health for this kart's class. */
+  get maxHealth() {
+    return this.cfg.combat.health;
+  }
+
   /** Health, energy and status effects back to their starting values. */
   resetCombat() {
-    this.health = COMBAT.health.max;
+    this.health = this.maxHealth;
     this.energy = COMBAT.energy.start;
     this.lastDamageTime = -Infinity;
     const fx = this.fx;

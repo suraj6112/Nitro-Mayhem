@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MSG, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
-  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, isRoomCode, levelInfo, loadRapier, math,
+  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, getVehicleConfig, isRoomCode, levelInfo, loadRapier, math,
   normalizeRoomCode, readSnapshot, sanitizeProfile,
 } from '@nitro/shared';
 import { ArenaView } from '../arenas/ArenaView.js';
@@ -144,7 +144,7 @@ export class Game {
 
     this.unsubscribe = this.store.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
-      if (state.profile.equipped !== prev.profile.equipped) this.refreshPlayerLook();
+      if (state.profile.equipped !== prev.profile.equipped || state.profile.vehicle !== prev.profile.vehicle) this.refreshPlayerLook();
       if (state.screen !== prev.screen) {
         this.renderer.renderer.domElement.classList.toggle('orbit-drag', state.screen === 'title' || state.screen === 'garage');
       }
@@ -203,10 +203,10 @@ export class Game {
 
   /** Builds a new session and swaps it in whole: the old one keeps running until the new one is ready. */
   async loadSession(mode, difficulty = DEFAULT_BOT_DIFFICULTY) {
-    const look = this.store.getState().profile.equipped;
+    const { equipped: look, vehicle } = this.store.getState().profile;
     const session = await MatchSession.create({
       arena: NEON_CIRCUIT, mode, seed: randomSeed(), difficulty, playerName: 'You',
-      playerLook: look, playerPaint: getCosmetic(look.paint).color,
+      playerLook: look, playerPaint: getCosmetic(look.paint).color, playerVehicle: vehicle,
     });
     this.swapSession(session);
     return session;
@@ -243,6 +243,7 @@ export class Game {
       combat,
       online: !!session.online,
       sub: session.online ? (this.net?.state?.isPrivate ? 'Private room' : 'Quick Play') : session.difficulty,
+      vehicle: session.player?.cfg.id,
     });
   }
 
@@ -256,15 +257,25 @@ export class Game {
   }
 
   /**
-   * The player changed their look in the garage: rebuild their kart in the background
-   * Free Drive. A match in progress keeps the look it started with.
+   * The player changed their look or class in the garage: rebuild their kart in the
+   * background Free Drive. A match in progress keeps what it started with.
    */
   refreshPlayerLook() {
     const entry = this.views.get(PLAYER_ID);
     if (!entry || this.session.mode.bots > 0) return;
-    const look = this.store.getState().profile.equipped;
+    const { equipped: look, vehicle } = this.store.getState().profile;
     entry.participant.look = { ...look };
     entry.participant.paint = getCosmetic(look.paint).color;
+    const kart = entry.vehicle;
+    if (kart.cfg.id !== vehicle) {
+      // A new class has a different chassis: lift it a little so it lands on its wheels.
+      kart.setConfig(getVehicleConfig(vehicle));
+      const fwd = math.rotate(kart.currRot, LOCAL_FORWARD, { x: 0, y: 0, z: 0 });
+      const p = kart.currPos;
+      kart.teleport({ x: p.x, y: p.y + 0.6, z: p.z }, math.yawFromDirection(fwd.x, fwd.z));
+      entry.participant.vehicle = vehicle;
+      this.store.getState().setMatchInfo({ ...this.store.getState().matchInfo, vehicle });
+    }
     entry.view.dispose();
     entry.view = this.createKartView(entry.vehicle, entry.participant);
     this.labels.setParticipants(this.session.participants, PLAYER_ID);
@@ -389,7 +400,7 @@ export class Game {
     return this.runPending(async () => {
       await this.leaveRoom();
       const ui = this.store.getState();
-      const profile = { name: ui.settings.playerName, look: ui.profile.equipped };
+      const profile = { name: ui.settings.playerName, look: ui.profile.equipped, vehicle: ui.profile.vehicle };
       const net = new NetClient({ lag: this.netLag });
       this.net = net;
       ui.setOnline({ status: 'connecting', kind });
@@ -547,7 +558,7 @@ export class Game {
   openGarage() {
     const ui = this.store.getState();
     if (ui.screen !== 'title' || this.pending) return;
-    this.garage.show(ui.profile.equipped);
+    this.garage.show(ui.profile.equipped, ui.profile.vehicle);
     ui.setScreen('garage');
   }
 
@@ -884,7 +895,7 @@ export class Game {
     this.camera.orbitShift = (ui.screen === 'title' || ui.screen === 'challenges') && this.renderer.width > this.renderer.height * 1.2 ? 2.6 : 0;
     this.camera.update(paused ? 0 : frameDt, focus.view, focus.vehicle);
     this.labels.setVisible(this.labelsWanted && (ui.screen === 'playing' || ui.screen === 'paused'));
-    this.labels.update(dt, this.renderer.camera, this.renderer.width, this.renderer.height, this.views, COMBAT.health.max);
+    this.labels.update(dt, this.renderer.camera, this.renderer.width, this.renderer.height, this.views);
     if (!this.renderer.contextLost) {
       this.renderer.adaptResolution(frameDt);
       this.renderer.render();
@@ -1010,7 +1021,7 @@ export class Game {
       combat,
       alive: v.alive,
       health: Math.ceil(v.health),
-      maxHealth: COMBAT.health.max,
+      maxHealth: v.maxHealth,
       energy: v.energy,
       maxEnergy: COMBAT.energy.max,
       respawnIn: v.alive ? 0 : Math.max(0, rec.respawnAt - session.sim.time),

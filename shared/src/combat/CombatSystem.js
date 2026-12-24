@@ -68,7 +68,8 @@ export class CombatSystem {
       sim.emit('damageBlocked', { targetId: target.id, sourceId: source?.id ?? null, cause, reason: target.fx.phase > 0 ? 'phase' : 'protected' });
       return 0;
     }
-    let dmg = Math.max(1, Math.round(amount));
+    // Armour: some classes take less from every hit.
+    let dmg = Math.max(1, Math.round(amount * target.cfg.combat.damageTaken));
     let absorbed = 0;
     const fx = target.fx;
     if (fx.shield > 0) {
@@ -182,9 +183,10 @@ export class CombatSystem {
       pos: { x: (a.currPos.x + b.currPos.x) / 2, y: (a.currPos.y + b.currPos.y) / 2 + 0.3, z: (a.currPos.z + b.currPos.z) / 2 },
     });
     if (dmg > 0) {
-      this.applyDamage(victim, dmg, attacker, ramming ? 'nitroRam' : 'ram');
+      // Heavy classes hit harder and shrug off rams; light ones the other way round.
+      this.applyDamage(victim, dmg * attacker.cfg.combat.ramDealt * victim.cfg.combat.ramTaken, attacker, ramming ? 'nitroRam' : 'ram');
       // Ramming is not free, unless you are in Nitro Ram.
-      if (!ramming && attacker.alive) this.applyDamage(attacker, dmg * r.attackerShare, victim, 'ram');
+      if (!ramming && attacker.alive) this.applyDamage(attacker, dmg * r.attackerShare * attacker.cfg.combat.ramTaken, victim, 'ram');
     }
   }
 
@@ -263,8 +265,8 @@ export class CombatSystem {
     const H = COMBAT.health;
     for (const v of sim.vehicles) {
       if (v.alive) {
-        if (this.enabled && v.health < H.max && sim.time - v.lastDamageTime >= H.regenDelay) {
-          v.health = Math.min(H.max, v.health + H.regenPerSec * dt);
+        if (this.enabled && v.health < v.maxHealth && sim.time - v.lastDamageTime >= H.regenDelay) {
+          v.health = Math.min(v.maxHealth, v.health + H.regenPerSec * dt);
         }
       } else if (this.enabled && sim.time >= this.record(v).respawnAt) {
         this.respawn(v);

@@ -34,6 +34,7 @@ export function ProfileChip({ compact = false }) {
 }
 
 const ICON_PATHS = {
+  vehicle: 'M12 3a9 9 0 1 0 0.01 0M12 9.5a2.5 2.5 0 1 0 0.01 0M3.4 10.5h6.1M14.5 10.5h6.1M12 14.5V21',
   body: 'M2 15l2-5h5l2-3h5l3 3h3l1 5zM6 17a2 2 0 1 0 0.01 0M18 17a2 2 0 1 0 0.01 0',
   paint: 'M12 3c3 4 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 3-7 6-11z',
   wheels: 'M12 3a9 9 0 1 0 0.01 0M12 8a4 4 0 1 0 0.01 0M12 3v5M12 16v5M3 12h5M16 12h5',
@@ -116,6 +117,13 @@ export function unlockText(item) {
     default:
       return '';
   }
+}
+
+/** What the player can do with a vehicle class: driving it, drive it, or the level it needs. */
+export function vehicleAction(profile, cfg) {
+  if (profile.vehicle === cfg.id) return { state: 'equipped', label: 'Driving', enabled: false, short: 'Driving' };
+  if (profileLevel(profile) >= cfg.unlockLevel) return { state: 'owned', label: 'Drive this', enabled: true, short: 'Unlocked' };
+  return { state: 'level', label: `Unlocks at level ${cfg.unlockLevel}`, enabled: false, short: `LV ${cfg.unlockLevel}` };
 }
 
 /**

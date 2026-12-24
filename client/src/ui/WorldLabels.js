@@ -71,8 +71,8 @@ export class WorldLabels {
     slot.el.style.display = '';
   }
 
-  /** views: Map id → { vehicle, view }. */
-  update(dt, camera, width, height, views, maxHealth) {
+  /** views: Map id → { vehicle, view }. Health bars are a share of each kart's own maximum. */
+  update(dt, camera, width, height, views) {
     if (!this.visible) return;
     const v = this.v;
     const camPos = camera.position;
@@ -94,8 +94,10 @@ export class WorldLabels {
             plate.el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
             plate.el.style.opacity = dist > LABEL_RANGE - 15 ? ((LABEL_RANGE - dist) / 15).toFixed(2) : '1';
             const health = Math.round(vehicle.health);
-            if (health !== plate.health) {
+            const maxHealth = vehicle.maxHealth;
+            if (health !== plate.health || maxHealth !== plate.maxHealth) {
               plate.health = health;
+              plate.maxHealth = maxHealth;
               plate.bar.style.transform = `scaleX(${Math.max(0, health / maxHealth).toFixed(3)})`;
               plate.el.classList.toggle('low', health <= maxHealth * 0.35);
             }

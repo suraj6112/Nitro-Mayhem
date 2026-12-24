@@ -1,6 +1,5 @@
 import { LOCAL_FORWARD, STATIC_RAY_GROUPS, GROUP, ALL_GROUPS, interactionGroups } from '../constants.js';
 import { ABILITIES, LOADOUT } from '../config/abilities.js';
-import { COMBAT } from '../config/combat.js';
 import { BOT_DIFFICULTY, BOT_PERSONALITIES } from '../config/bots.js';
 import { createInput } from '../vehicle/input.js';
 import * as M from '../math.js';
@@ -17,6 +16,8 @@ const HUNT_REPLAN = 1.0;
 const ROAM_REPLAN = 4;
 
 const planarDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+// Health as a percentage of the kart's class maximum (classes have 82 to 125).
+const healthPct = (v) => (100 * v.health) / v.maxHealth;
 
 /**
  * A bot driver. It only produces input, exactly like a player, so bots obey every
@@ -199,7 +200,7 @@ export class BotBrain {
     }
 
     // Flee when badly hurt and someone is close.
-    if (v.health <= pers.fleeHealth && nearest && nearestDist < 26) {
+    if (healthPct(v) <= pers.fleeHealth && nearest && nearestDist < 26) {
       if (this.state !== 'flee' || !this.path || this.replanTimer <= 0) {
         this.state = 'flee';
         this.target = nearest;
@@ -219,7 +220,7 @@ export class BotBrain {
       // Never camp a kart that just respawned, and ignore karts that cannot be hurt.
       if (e.fx.protect > 0 || e.fx.phase > 0) continue;
       let score = 1 - Math.min(d, 100) / 100;
-      score += pers.weakBias * (1 - e.health / COMBAT.health.max) * 0.6;
+      score += pers.weakBias * (1 - e.health / e.maxHealth) * 0.6;
       if (this.lastAttacker === e.id && sim.time - this.lastAttackerTime < 5) score += 0.4;
       if (e === focus) {
         // A closer rival can still win the bot's attention for a moment.
@@ -427,9 +428,9 @@ export class BotBrain {
       case 'electricTrail':
         return c.behind < 20 || (fleeing && c.near14 >= 1);
       case 'phaseShift':
-        return c.incoming < 7 || (v.health < 35 && c.near11 >= 1);
+        return c.incoming < 7 || (healthPct(v) < 35 && c.near11 >= 1);
       case 'energyShield':
-        return c.incoming < 14 || (v.health < 60 && c.near8 >= 1) || (fleeing && c.near14 >= 1);
+        return c.incoming < 14 || (healthPct(v) < 60 && c.near8 >= 1) || (fleeing && c.near14 >= 1);
       default:
         return false;
     }

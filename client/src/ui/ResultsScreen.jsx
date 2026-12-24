@@ -3,7 +3,7 @@ import { COSMETIC_CATEGORIES, levelInfo } from '@nitro/shared';
 import { useGameStore } from './store.js';
 import { Coin, fmt } from './progression.jsx';
 
-const CATEGORY_SINGLE = Object.fromEntries(COSMETIC_CATEGORIES.map((c) => [c.id, c.single]));
+const CATEGORY_SINGLE = { vehicle: 'Vehicle', ...Object.fromEntries(COSMETIC_CATEGORIES.map((c) => [c.id, c.single])) };
 
 const ORDINAL = (n) => {
   const s = ['th', 'st', 'nd', 'rd'];

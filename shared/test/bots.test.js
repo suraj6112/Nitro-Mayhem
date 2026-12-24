@@ -8,8 +8,8 @@ import { ABILITY_IDS } from '../src/config/abilities.js';
 import { createInput } from '../src/vehicle/input.js';
 
 /** Runs a whole headless match where the player slot is also a bot. */
-async function playMatch(difficulty, seed) {
-  const session = await MatchSession.create({ difficulty, seed, playerIsBot: true });
+async function playMatch(difficulty, seed, options = {}) {
+  const session = await MatchSession.create({ difficulty, seed, playerIsBot: true, ...options });
   const stats = { abilities: {}, still: new Map(), maxStill: 0, wallSecondsMax: 0 };
   let steps = 0;
   while (session.match.state !== 'ended' && steps < 60 * 200) {
@@ -106,7 +106,8 @@ describe('bot driving', () => {
 describe('bot battle (headless, full three minutes)', () => {
   const results = {};
   beforeAll(async () => {
-    for (const d of ['easy', 'normal', 'hard']) results[d] = await playMatch(d, 1);
+    // Every kart is a Phantom here, so the only difference between the runs is the difficulty.
+    for (const d of ['easy', 'normal', 'hard']) results[d] = await playMatch(d, 1, { botVehicle: 'phantom' });
   }, 120_000);
 
   it('every difficulty finishes a full match with eliminations and no stuck bots', () => {

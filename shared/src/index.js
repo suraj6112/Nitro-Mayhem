@@ -1,6 +1,8 @@
 export * from './constants.js';
 export * as math from './math.js';
-export { VEHICLES, DEFAULT_VEHICLE_ID, getVehicleConfig } from './config/vehicles.js';
+export {
+  VEHICLES, VEHICLE_IDS, VEHICLE_LIST, VEHICLE_STATS, DEFAULT_VEHICLE_ID, getVehicleConfig, sanitizeVehicleId, vehicleRatings,
+} from './config/vehicles.js';
 export { NEON_CIRCUIT } from './config/arenas/neonCircuit.js';
 export { createInput, sanitizeInput } from './vehicle/input.js';
 export { VehicleSim } from './vehicle/VehicleSim.js';
@@ -11,7 +13,7 @@ export { COMBAT } from './config/combat.js';
 export { ABILITIES, ABILITY_IDS, LOADOUT, getAbility } from './config/abilities.js';
 export { MATCH_MODES } from './config/match.js';
 export {
-  BOT_DIFFICULTY, BOT_DIFFICULTY_IDS, DEFAULT_BOT_DIFFICULTY, BOT_PERSONALITIES, BOT_ROSTER, PLAYER_PAINT,
+  BOT_DIFFICULTY, BOT_DIFFICULTY_IDS, DEFAULT_BOT_DIFFICULTY, BOT_PERSONALITIES, BOT_ROSTER, PLAYER_PAINT, pickBotVehicle,
 } from './config/bots.js';
 export { createStatus } from './vehicle/VehicleSim.js';
 export { CombatSystem } from './combat/CombatSystem.js';
@@ -31,7 +33,8 @@ export { levelForXp, levelInfo, xpForLevel, xpToNext } from './progression/level
 export { MatchTracker, buildMatchReport } from './progression/MatchTracker.js';
 export {
   PROFILE_VERSION, achievementValue, applyMatch, checkAchievements, createProfile, dayKey, drawMissions, equip, isOwned,
-  matchRewards, missionDef, ownedCount, periodEnds, profileLevel, purchase, refreshMissions, sanitizeProfile, weekKey,
+  isVehicleUnlocked, matchRewards, missionDef, ownedCount, periodEnds, profileLevel, purchase, refreshMissions,
+  sanitizeProfile, selectVehicle, weekKey,
 } from './progression/profile.js';
 export {
   NET, MSG, PHASES, PHASE, ONLINE_MODE, SLOT_IDS, isRoomCode, normalizeRoomCode, randomRoomCode,

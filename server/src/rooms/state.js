@@ -10,6 +10,8 @@ export const SeatState = schema({
   paint: t.string().default('#ffffff'),
   // The kart's cosmetics as JSON (a sanitised look).
   look: t.string().default(''),
+  // The kart's vehicle class id (handling, health, model).
+  vehicle: t.string().default('phantom'),
   // False while a person's connection is down and the seat is held for them.
   connected: t.boolean().default(true),
   // Changes whenever someone new takes the seat.

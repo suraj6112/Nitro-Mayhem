@@ -1,8 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { COSMETIC_CATEGORIES, cosmeticsIn, getCosmetic } from '@nitro/shared';
+import {
+  COSMETIC_CATEGORIES, VEHICLE_LIST, VEHICLE_STATS, cosmeticsIn, getCosmetic, getVehicleConfig, vehicleRatings,
+} from '@nitro/shared';
 import { THUMB_CATEGORIES } from '../garage/GarageView.js';
 import { useGameStore } from './store.js';
-import { CategoryIcon, Coin, ItemSwatch, ProfileChip, itemAction, unlockText } from './progression.jsx';
+import { CategoryIcon, Coin, ItemSwatch, ProfileChip, itemAction, unlockText, vehicleAction } from './progression.jsx';
+
+// The first tab picks the vehicle class; the others are cosmetics.
+const TABS = [{ id: 'vehicle', name: 'Vehicles', single: 'Vehicle' }, ...COSMETIC_CATEGORIES];
 
 const NOTICE_MS = 2600;
 const FINISH_TEXT = { gloss: 'Gloss', metallic: 'Metallic', matte: 'Matte', chrome: 'Chrome', neon: 'Glowing neon' };
@@ -16,29 +21,55 @@ const FAIL_TEXT = {
   unknown: 'That item does not exist.',
 };
 
+/** Six bars from 1 to 5: how a class compares with the others. */
+function StatBars({ id }) {
+  const ratings = vehicleRatings(id);
+  return (
+    <div className="stat-bars" data-testid="vehicle-stats">
+      {VEHICLE_STATS.map((s) => (
+        <div key={s.id} className="stat-row" aria-label={`${s.label} ${ratings[s.id]} of 5`}>
+          <span className="stat-label">{s.label}</span>
+          <span className="stat-pips">
+            {[1, 2, 3, 4, 5].map((n) => <i key={n} className={n <= ratings[s.id] ? 'on' : ''} />)}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
- * The garage: browse every cosmetic, preview it on the turntable (owned or not), and
- * buy or equip it. Leaving puts the equipped look back on the kart.
+ * The garage: pick a vehicle class, browse every cosmetic, preview either on the
+ * turntable (owned or not), and buy or equip it. Leaving puts the equipped look back.
  */
 export default function GarageScreen({ game }) {
   const profile = useGameStore((s) => s.profile);
   const buyItem = useGameStore((s) => s.buyItem);
   const equipItem = useGameStore((s) => s.equipItem);
-  const [category, setCategory] = useState('body');
+  const chooseVehicle = useGameStore((s) => s.chooseVehicle);
+  const [category, setCategory] = useState('vehicle');
   const [selected, setSelected] = useState(() => ({ ...profile.equipped }));
+  const [vehicleId, setVehicleId] = useState(profile.vehicle);
   const [notice, setNotice] = useState(null);
   const [thumbs, setThumbs] = useState({});
   const panel = useRef(null);
   const back = useRef(null);
 
-  const items = useMemo(() => cosmeticsIn(category), [category]);
-  const item = getCosmetic(selected[category]) ?? items[0];
-  const action = itemAction(profile, item);
-  const preview = useMemo(() => ({ ...profile.equipped, [category]: item.id }), [profile.equipped, category, item.id]);
+  const isVehicle = category === 'vehicle';
+  const items = useMemo(() => (category === 'vehicle' ? VEHICLE_LIST : cosmeticsIn(category)), [category]);
+  const item = isVehicle ? getVehicleConfig(vehicleId) : getCosmetic(selected[category]) ?? items[0];
+  const action = isVehicle ? vehicleAction(profile, item) : itemAction(profile, item);
+  // The turntable shows the class being browsed, or the one the player drives.
+  const shownVehicle = isVehicle ? vehicleId : profile.vehicle;
+  const preview = useMemo(
+    () => (category === 'vehicle' ? profile.equipped : { ...profile.equipped, [category]: item.id }),
+    [profile.equipped, category, item.id],
+  );
+  const thumbKey = (id) => `${category}:${shownVehicle}:${id}`;
 
   useEffect(() => {
-    game.garage.setLook(preview);
-  }, [game, preview]);
+    game.garage.setLook(preview, shownVehicle);
+  }, [game, preview, shownVehicle]);
   useEffect(() => {
     game.garage.setFocus(category);
   }, [game, category]);
@@ -49,13 +80,15 @@ export default function GarageScreen({ game }) {
     const frame = requestAnimationFrame(() => {
       const out = {};
       for (const it of items) {
-        const url = game.garage.thumbnail({ ...profile.equipped, [category]: it.id }, category);
-        if (url) out[it.id] = url;
+        const url = category === 'vehicle'
+          ? game.garage.thumbnail(profile.equipped, category, it.id)
+          : game.garage.thumbnail({ ...profile.equipped, [category]: it.id }, category, profile.vehicle);
+        if (url) out[`${category}:${category === 'vehicle' ? it.id : profile.vehicle}:${it.id}`] = url;
       }
       setThumbs((t) => ({ ...t, ...out }));
     });
     return () => cancelAnimationFrame(frame);
-  }, [game, category, items, profile.equipped]);
+  }, [game, category, items, profile.equipped, profile.vehicle]);
 
   // The 3D preview fills the space the panel leaves free.
   useLayoutEffect(() => {
@@ -91,9 +124,12 @@ export default function GarageScreen({ game }) {
     return () => clearTimeout(t);
   }, [notice]);
 
-  const choose = (id) => setSelected((s) => ({ ...s, [category]: id }));
+  const choose = (id) => (isVehicle ? setVehicleId(id) : setSelected((s) => ({ ...s, [category]: id })));
   const act = () => {
-    if (action.state === 'owned') {
+    if (isVehicle) {
+      const r = chooseVehicle(item.id);
+      setNotice(r.ok ? { tone: 'ok', text: `${item.name} selected for your next match.` } : { tone: 'bad', text: FAIL_TEXT[r.reason] });
+    } else if (action.state === 'owned') {
       const r = equipItem(item.id);
       setNotice(r.ok ? { tone: 'ok', text: `${item.name} equipped.` } : { tone: 'bad', text: FAIL_TEXT[r.reason] });
     } else if (action.state === 'buy') {
@@ -109,7 +145,7 @@ export default function GarageScreen({ game }) {
     }
   };
 
-  const cat = COSMETIC_CATEGORIES.find((c) => c.id === category);
+  const cat = TABS.find((c) => c.id === category);
   return (
     <div className="garage-screen" data-testid="garage">
       <header className="garage-top">
@@ -119,11 +155,13 @@ export default function GarageScreen({ game }) {
         <h2 className="garage-title">Garage</h2>
         <ProfileChip compact />
       </header>
-      <div className="garage-hint" aria-hidden="true">Drag to turn · Nothing here changes how a kart drives</div>
+      <div className="garage-hint" aria-hidden="true">
+        {isVehicle ? 'Drag to turn · Every class drives differently' : 'Drag to turn · Cosmetics never change how a kart drives'}
+      </div>
 
       <section className="panel garage-panel" ref={panel} aria-label="Customize your kart">
         <div className="garage-tabs" role="tablist" aria-label="Categories">
-          {COSMETIC_CATEGORIES.map((c) => (
+          {TABS.map((c) => (
             <button
               key={c.id}
               type="button"
@@ -142,8 +180,9 @@ export default function GarageScreen({ game }) {
         <h3 className="garage-cat-name">{cat.name}</h3>
         <div className="garage-items" role="listbox" aria-label={cat.name}>
           {items.map((it) => {
-            const a = itemAction(profile, it);
+            const a = isVehicle ? vehicleAction(profile, it) : itemAction(profile, it);
             const owned = a.state === 'equipped' || a.state === 'owned';
+            const thumb = THUMB_CATEGORIES.has(category) ? thumbs[thumbKey(it.id)] : null;
             return (
               <button
                 key={it.id}
@@ -154,9 +193,9 @@ export default function GarageScreen({ game }) {
                 data-item={it.id}
                 onClick={() => choose(it.id)}
               >
-                {THUMB_CATEGORIES.has(category) && thumbs[it.id]
-                  ? <img className="swatch-thumb" src={thumbs[it.id]} alt="" draggable="false" />
-                  : <ItemSwatch item={it} />}
+                {thumb
+                  ? <img className="swatch-thumb" src={thumb} alt="" draggable="false" />
+                  : isVehicle ? <span className="swatch swatch-vehicle" /> : <ItemSwatch item={it} />}
                 <span className="garage-item-name">{it.name}</span>
                 <span className={`garage-item-badge ${owned ? 'owned' : 'locked'}`}>
                   {a.price && <Coin />}
@@ -170,8 +209,12 @@ export default function GarageScreen({ game }) {
         <div className="garage-detail" data-testid="garage-detail">
           <div className="garage-detail-text">
             <div className="garage-detail-name">{item.name}</div>
+            {isVehicle && <div className="garage-detail-tagline">{item.tagline}</div>}
             <div className="garage-detail-desc">{describe(item)}</div>
-            <div className="garage-detail-unlock">{unlockText(item)}</div>
+            {isVehicle && <StatBars id={item.id} />}
+            <div className="garage-detail-unlock">
+              {isVehicle ? (item.unlockLevel > 1 ? `Unlocks at level ${item.unlockLevel}` : 'Starter vehicle') : unlockText(item)}
+            </div>
           </div>
           <button
             type="button"

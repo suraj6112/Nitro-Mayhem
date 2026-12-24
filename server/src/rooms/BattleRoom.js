@@ -1,7 +1,7 @@
 import { Room, matchMaker } from '@colyseus/core';
 import {
   ByteWriter, MSG, NET, createInput, getCosmetic, isGuestName, loadRapier, personalizeSnapshot, randomGuestName,
-  sanitizeLook,
+  sanitizeLook, sanitizeVehicleId,
 } from '@nitro/shared';
 import { DEFAULT_TIMINGS } from '../config.js';
 import { uniqueRoomCode } from '../matchmaking/roomCodes.js';
@@ -71,7 +71,7 @@ export class BattleRoom extends Room {
     const old = this.match;
     this.round += 1;
     const seats = this.state.seats.map((s) => (s.kind === 'human'
-      ? { kind: 'human', name: s.name, paint: s.paint, look: JSON.parse(s.look) }
+      ? { kind: 'human', name: s.name, paint: s.paint, look: JSON.parse(s.look), vehicle: s.vehicle }
       : { kind: 'empty' }));
     this.match = new OnlineMatch(this.R, {
       seed: randomSeed(),
@@ -98,6 +98,9 @@ export class BattleRoom extends Room {
       name: isGuestName(options.name) ? options.name : randomGuestName(),
       look,
       paint: getCosmetic(look.paint)?.color ?? '#ffffff',
+      // Unlocks live in the player's browser until accounts exist, so any known class is
+      // accepted. Classes are side-grades, so a claimed one gains nothing unfair.
+      vehicle: sanitizeVehicleId(options.vehicle),
     };
     const i = this.match.addHuman(info);
     if (i < 0) throw new Error('This room is full.');
@@ -266,6 +269,7 @@ export class BattleRoom extends Room {
         s.name = seat.name;
         s.paint = seat.paint;
         s.look = seat.look ? JSON.stringify(seat.look) : '';
+        s.vehicle = seat.vehicle;
         s.epoch = seat.epoch;
       }
       const st = stats?.get(seat.id);

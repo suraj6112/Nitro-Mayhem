@@ -1,6 +1,7 @@
 import {
   BOT_ROSTER, BotBrain, COMBAT, DEFAULT_VEHICLE_ID, Match, MatchTracker, NEON_CIRCUIT, NavGraph, ONLINE_MODE, PHASE,
-  SIM_DT, SLOT_IDS, Simulation, buildMatchReport, math, randomLook, writeOwnState, writeSnapshot,
+  SIM_DT, SLOT_IDS, Simulation, VEHICLE_IDS, buildMatchReport, getVehicleConfig, math, pickBotVehicle, randomLook,
+  sanitizeVehicleId, writeOwnState, writeSnapshot,
 } from '@nitro/shared';
 
 const SETTLE_STEPS = 60;
@@ -31,7 +32,7 @@ function shuffle(list, rng) {
  */
 export class OnlineMatch {
   /**
-   * `seats`: eight { kind: 'empty' | 'human', name, paint, look } from the room.
+   * `seats`: eight { kind: 'empty' | 'human', name, paint, look, vehicle } from the room.
    * `waitTime`: seconds before the match starts by itself, or null to wait for start().
    */
   constructor(R, {
@@ -57,6 +58,7 @@ export class OnlineMatch {
     this.nextEpoch = nextEpoch ?? (() => ++epoch);
     this.rng = math.seededRandom((seed ^ 0x5bd1e995) >>> 0);
     this.lookRng = math.seededRandom((seed ^ 0x1b873593) >>> 0);
+    this.vehicleRng = math.seededRandom((seed ^ 0x68e31da4) >>> 0);
     this.directorRng = math.seededRandom((seed ^ 0x2545f491) >>> 0);
 
     const sim = new Simulation(R, arena, { seed, combat: false });
@@ -71,7 +73,7 @@ export class OnlineMatch {
       return i < 0 ? 255 : i;
     };
     this.seats = SLOT_IDS.map((id, i) => ({
-      index: i, id, kind: 'empty', name: '', paint: '#ffffff', look: null, personality: null,
+      index: i, id, kind: 'empty', name: '', paint: '#ffffff', look: null, vehicle: DEFAULT_VEHICLE_ID, personality: null,
       brain: null, tracker: null, joinedAt: 0, warp: 0, epoch: this.nextEpoch(),
     }));
     this.views = this.seats.map((s, i) => ({ vehicle: this.vehicles[i], active: false, warp: 0, respawnIn: 0 }));
@@ -117,6 +119,7 @@ export class OnlineMatch {
     seat.kind = 'empty';
     seat.name = '';
     seat.look = null;
+    seat.vehicle = DEFAULT_VEHICLE_ID;
     seat.tracker = null;
     seat.epoch = this.nextEpoch();
     this.sim.deactivateVehicle(this.vehicles[i]);
@@ -133,10 +136,13 @@ export class OnlineMatch {
     seat.name = info.name;
     seat.paint = info.paint;
     seat.look = info.look;
+    seat.vehicle = sanitizeVehicleId(info.vehicle);
     seat.personality = info.personality ?? null;
     seat.epoch = this.nextEpoch();
     seat.warp += 1;
     sim.deactivateVehicle(v);
+    // The seat's kart takes the new occupant's class while it is out of the world.
+    v.setConfig(getVehicleConfig(seat.vehicle));
     sim.activateVehicle(v, sim.combat.pickSpawn(v));
     if (this.running) v.fx.protect = COMBAT.respawn.protection;
     seat.tracker = info.kind === 'human' && this.match ? new MatchTracker(seat.id) : null;
@@ -165,7 +171,10 @@ export class OnlineMatch {
     const used = new Set(this.seats.map((s) => s.name));
     const pool = BOT_ROSTER.filter((b) => !used.has(b.name));
     const bot = pool.length ? pool[Math.floor(this.rng() * pool.length)] : BOT_ROSTER[Math.floor(this.rng() * BOT_ROSTER.length)];
-    return { kind: 'bot', name: bot.name, paint: bot.paint, personality: bot.personality, look: randomLook(this.lookRng) };
+    return {
+      kind: 'bot', name: bot.name, paint: bot.paint, personality: bot.personality, look: randomLook(this.lookRng),
+      vehicle: pickBotVehicle(bot.personality, this.vehicleRng, VEHICLE_IDS),
+    };
   }
 
   // ------------------------------------------------------------------ flow

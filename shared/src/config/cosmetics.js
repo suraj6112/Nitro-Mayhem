@@ -1,7 +1,8 @@
 // The cosmetic catalogue: every customization a player can earn in the garage.
 //
-// Cosmetics change how a kart looks, never how it drives: every body uses the same
-// Phantom handling, so nothing here is pay-to-win. The data is plain (no three.js) so the
+// Cosmetics change how a kart looks, never how it drives: handling comes from the
+// vehicle class (config/vehicles.js), so nothing here is pay-to-win. Every cosmetic fits
+// every class. The data is plain (no three.js) so the
 // future server can validate unlocks with the same rules the client shows.
 //
 // unlock: { type: 'default' }                     owned from the start
@@ -31,8 +32,10 @@ const coins = (price, from = 1) => ({ type: 'coins', price, level: from });
 const achievement = (id) => ({ type: 'achievement', achievement: id });
 
 const ITEMS = [
-  // --- Bodies: different shells on the same chassis and handling ---
-  { id: 'phantom', category: 'body', name: 'Phantom', description: 'The sculpted original: sidepods, shark fin, low nose.', unlock: free },
+  // --- Bodies: different shells over the class's chassis; they never change handling ---
+  // The first body's id is 'phantom' (saved profiles use it); it is shown as Sharkfin so
+  // it is not mixed up with the Phantom vehicle class.
+  { id: 'phantom', category: 'body', name: 'Sharkfin', description: 'The sculpted original: sidepods, shark fin, low nose.', unlock: free },
   { id: 'razor', category: 'body', name: 'Razor', description: 'A flat, knife-edged wedge that looks fast standing still.', unlock: level(4) },
   { id: 'brawler', category: 'body', name: 'Brawler', description: 'Armoured slab sides, a bull bar and bolted plates.', unlock: coins(1200, 3) },
   { id: 'comet', category: 'body', name: 'Comet', description: 'A rounded retro bubble racer with a glass canopy.', unlock: coins(2000, 8) },

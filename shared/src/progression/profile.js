@@ -5,11 +5,12 @@ import {
 import {
   ACHIEVEMENTS, DAILY_MISSIONS, LEVELS, MATCH_REWARDS, MATCH_STATS, MISSIONS_PER_PERIOD, RECORDS, WEEKLY_MISSIONS,
 } from '../config/progression.js';
+import { VEHICLE_LIST, DEFAULT_VEHICLE_ID, VEHICLES, sanitizeVehicleId } from '../config/vehicles.js';
 import { seededRandom } from '../math.js';
 import { levelForXp, xpForLevel } from './levels.js';
 
-// A player's progression: XP, coins, owned and equipped cosmetics, lifetime stats,
-// personal records, missions and achievements. Every function here is pure: it returns a
+// A player's progression: XP, coins, owned and equipped cosmetics, the vehicle class
+// they drive, lifetime stats, personal records, missions and achievements. Every function here is pure: it returns a
 // new profile and never changes the one it was given.
 
 export const PROFILE_VERSION = 1;
@@ -30,6 +31,7 @@ export function createProfile() {
     coins: 0,
     owned: [],
     equipped: { ...DEFAULT_LOOK },
+    vehicle: DEFAULT_VEHICLE_ID,
     stats: zeroes(PROFILE_STATS),
     records: zeroes(RECORDS.map((r) => r.id)),
     abilityKinds: [],
@@ -181,6 +183,20 @@ export function equip(profile, itemId) {
   return { ok: true, profile: { ...profile, equipped: { ...profile.equipped, [item.category]: item.id } }, reason: null };
 }
 
+/** Whether the player's level has unlocked a vehicle class. */
+export function isVehicleUnlocked(profile, id) {
+  const cfg = Object.hasOwn(VEHICLES, id) ? VEHICLES[id] : null;
+  return !!cfg && profileLevel(profile) >= cfg.unlockLevel;
+}
+
+/** Picks the class the player drives. Returns { ok, profile, reason }. */
+export function selectVehicle(profile, id) {
+  if (!Object.hasOwn(VEHICLES, id)) return { ok: false, profile, reason: 'unknown' };
+  if (!isVehicleUnlocked(profile, id)) return { ok: false, profile, reason: 'level' };
+  if (profile.vehicle === id) return { ok: true, profile, reason: null };
+  return { ok: true, profile: { ...profile, vehicle: id }, reason: null };
+}
+
 // ------------------------------------------------------------------ match rewards
 
 /** XP and coins for one finished match, as labelled parts that add up to the totals. */
@@ -296,9 +312,15 @@ export function applyMatch(profile, report, now = new Date()) {
   p = withAchievements;
   for (const a of unlocked) coinParts.push({ label: `Achievement: ${a.name}`, amount: a.coins });
 
-  const unlocks = COSMETICS
-    .filter((item) => item.unlock.type === 'level' && item.unlock.level > levelBefore && item.unlock.level <= levelAfter)
-    .map((item) => ({ id: item.id, name: item.name, category: item.category, reason: `Level ${item.unlock.level}` }));
+  const reached = (level) => level > levelBefore && level <= levelAfter;
+  const unlocks = VEHICLE_LIST
+    .filter((v) => reached(v.unlockLevel))
+    .map((v) => ({ id: v.id, name: v.name, category: 'vehicle', reason: `Level ${v.unlockLevel}` }));
+  for (const item of COSMETICS) {
+    if (item.unlock.type === 'level' && reached(item.unlock.level)) {
+      unlocks.push({ id: item.id, name: item.name, category: item.category, reason: `Level ${item.unlock.level}` });
+    }
+  }
   for (const a of unlocked) {
     const item = a.item ? getCosmetic(a.item) : null;
     if (item) unlocks.push({ id: item.id, name: item.name, category: item.category, reason: a.name });
@@ -341,7 +363,8 @@ function sanitizePeriod(raw, kind) {
 
 /**
  * Rebuilds a profile from stored data, keeping only what is valid: known items and
- * achievements, non-negative whole numbers, and equipped items the player owns.
+ * achievements, non-negative whole numbers, equipped items the player owns, and a
+ * vehicle class the player has unlocked.
  */
 export function sanitizeProfile(raw) {
   const base = createProfile();
@@ -364,5 +387,7 @@ export function sanitizeProfile(raw) {
     if (!isOwned(p, getCosmetic(look[c]))) look[c] = DEFAULT_LOOK[c];
   }
   p.equipped = look;
+  const vehicle = sanitizeVehicleId(raw.vehicle);
+  p.vehicle = isVehicleUnlocked(p, vehicle) ? vehicle : DEFAULT_VEHICLE_ID;
   return p;
 }

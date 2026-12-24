@@ -54,6 +54,10 @@ export class Simulation {
     this.colliderOwners.set(collider.handle, owner);
   }
 
+  unregisterCollider(collider) {
+    this.colliderOwners.delete(collider.handle);
+  }
+
   addVehicle(configOrId, spawnIndex = 0, id = `kart-${this.vehicles.length}`) {
     const cfg = typeof configOrId === 'string' ? getVehicleConfig(configOrId) : configOrId;
     const spawns = this.arena.spawns;
