@@ -32,6 +32,34 @@ function vertexHash(x, y, z, seed) {
 }
 
 /**
+ * A craggy rock: a lathe of `profile` ([radius, height] from the base up) with every
+ * vertex pushed in or out a little, so the silhouette is rough. UVs are in metres.
+ */
+function rockMass(profile, sides, seed, jitter = 0.35) {
+  const g = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), sides);
+  const pos = g.attributes.position;
+  const top = profile[profile.length - 1][1];
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    const h = vertexHash(x, y, z, seed);
+    // The base keeps its radius (the collider is a cylinder); higher up, more jitter.
+    const k = y < 0.4 ? 0.3 : 1;
+    if (r > 0.01) {
+      const s = 1 + ((h - 0.5) * 2 * jitter * k) / Math.max(r, 1);
+      pos.setX(i, x * s);
+      pos.setZ(i, z * s);
+    }
+    if (y > 0.4 && y < top - 0.01) pos.setY(i, y + (vertexHash(z, x, y, seed + 1) - 0.5) * jitter * 1.2);
+  }
+  const circumference = Math.PI * 2 * profile[0][0];
+  scaleUv(g, circumference / 4, top / 4);
+  return g;
+}
+
+/**
  * A rough basalt column: a cylinder whose sides and top are jittered a little (by
  * `jitter` metres), with UVs in metres for a 4 m texture.
  */
@@ -60,9 +88,9 @@ function lavaUniforms(boost = 1) {
   const u = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
     uTime: { value: 0 },
     uBoost: { value: boost },
-    uDark: { value: new THREE.Color(0.09, 0.016, 0.008) },
-    uMid: { value: new THREE.Color(1.5, 0.32, 0.045) },
-    uHot: { value: new THREE.Color(4.6, 1.75, 0.32) },
+    uDark: { value: new THREE.Color(0.09, 0.018, 0.009) },
+    uMid: { value: new THREE.Color(1.05, 0.22, 0.03) },
+    uHot: { value: new THREE.Color(2.3, 0.9, 0.15) },
     uNoise: { value: null },
   }]);
   // Set after the merge: merging would clone the texture into a second GPU upload.
@@ -105,16 +133,17 @@ function lavaMaterial(boost = 1, { vertical = false } = {}) {
         #else
           vec2 p = vWorld.xz;
         #endif
-        float flow = texture2D(uNoise, p * 0.021 + vec2(uTime * 0.006, uTime * 0.004)).r;
-        vec2 q = p * 0.052 + vec2(-uTime * 0.005, uTime * 0.008) + (flow - 0.5) * 0.35;
+        float flow = texture2D(uNoise, p * 0.017 + vec2(uTime * 0.005, uTime * 0.0035)).r;
+        vec2 q = p * 0.03 + vec2(-uTime * 0.004, uTime * 0.006) + (flow - 0.5) * 0.6;
         float cells = texture2D(uNoise, q).g;
-        float fine = texture2D(uNoise, p * 0.19 - vec2(uTime * 0.03, uTime * 0.021)).b;
-        float seam = 1.0 - smoothstep(0.05, 0.2 + flow * 0.16, cells);
-        float heat = clamp(flow * 1.35 - 0.3 + fine * 0.3, 0.0, 1.0);
-        vec3 crust = mix(uDark, uMid * 0.55, heat * heat);
-        vec3 c = mix(crust, uHot, seam * (0.65 + 0.35 * fine));
-        c += uMid * pow(heat, 4.0) * 1.4;
-        c *= (0.88 + 0.12 * sin(uTime * 1.3 + flow * 7.0)) * uBoost;
+        float fine = texture2D(uNoise, p * 0.16 - vec2(uTime * 0.025, uTime * 0.018)).b;
+        // Dark crust plates drift on the cooler parts; between them the lava runs hot.
+        float cool = smoothstep(0.4, 0.78, flow + (fine - 0.5) * 0.3);
+        float plate = smoothstep(0.2, 0.45, cells) * cool;
+        float seam = (1.0 - smoothstep(0.0, 0.22, cells)) * (1.0 - cool * 0.5);
+        vec3 molten = mix(uMid, uHot, clamp(seam + (1.0 - cool) * fine * 0.5, 0.0, 1.0));
+        vec3 c = mix(molten, uDark, plate * 0.8);
+        c *= (0.9 + 0.1 * sin(uTime * 1.3 + flow * 7.0)) * uBoost;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -349,13 +378,13 @@ export class VolcanoView extends ArenaView {
     const kicker = volcanoRampTextures('kicker');
     return {
       floor: new THREE.MeshStandardMaterial({
-        map: basalt.map, emissiveMap: basalt.emissive, emissive: '#ffffff', emissiveIntensity: 1.1, roughness: 0.88, metalness: 0.05,
+        map: basalt.map, emissiveMap: basalt.emissive, emissive: '#ffffff', emissiveIntensity: 0.75, roughness: 0.88, metalness: 0.05,
       }),
       coreFloor: new THREE.MeshStandardMaterial({
         map: steel.map, emissiveMap: steel.emissive, emissive: '#ffffff', emissiveIntensity: 1.1, roughness: 0.5, metalness: 0.55,
       }),
       rock: new THREE.MeshStandardMaterial({
-        map: rock.map, emissiveMap: rock.emissive, emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.92, metalness: 0.02, flatShading: true,
+        map: rock.map, emissiveMap: rock.emissive, emissive: '#ffffff', emissiveIntensity: 1, roughness: 0.92, metalness: 0.02, flatShading: true,
       }),
       bank: new THREE.MeshStandardMaterial({
         map: bank.map, emissiveMap: bank.emissive, emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.9, metalness: 0.02,
@@ -396,8 +425,8 @@ export class VolcanoView extends ArenaView {
     this.scene.background = new THREE.Color(t.fog);
     this.scene.fog = new THREE.FogExp2(t.fog, t.fogDensity);
     // Warm light from a smoky sky; from below, the glow of the lava.
-    this.group.add(new THREE.HemisphereLight('#ffc9a8', '#c2410f', 1.05));
-    const sun = new THREE.DirectionalLight('#ffd6a8', 1.8);
+    this.group.add(new THREE.HemisphereLight('#e0b8a0', '#b8400f', 0.9));
+    const sun = new THREE.DirectionalLight('#ffd6a8', 1.7);
     sun.shadow.camera.left = -38;
     sun.shadow.camera.right = 38;
     sun.shadow.camera.top = 38;
@@ -494,9 +523,10 @@ export class VolcanoView extends ArenaView {
 
     // Crater lips round the magma vents: low enough to drive over.
     for (const vent of this.arena.vents) {
+      // Outside in, so the faces look up.
       const lip = new THREE.LatheGeometry([
-        new THREE.Vector2(vent.radius * 0.8, -0.05), new THREE.Vector2(vent.radius * 0.9, 0.16),
-        new THREE.Vector2(vent.radius * 1.02, 0.26), new THREE.Vector2(vent.radius * 1.18, 0.12), new THREE.Vector2(vent.radius * 1.32, -0.02),
+        new THREE.Vector2(vent.radius * 1.32, -0.02), new THREE.Vector2(vent.radius * 1.18, 0.12), new THREE.Vector2(vent.radius * 1.02, 0.26),
+        new THREE.Vector2(vent.radius * 0.9, 0.16), new THREE.Vector2(vent.radius * 0.8, -0.05),
       ], 20);
       const pos = lip.attributes.position;
       for (let i = 0; i < pos.count; i++) {
@@ -551,18 +581,21 @@ export class VolcanoView extends ArenaView {
     const { radius: r, height: h } = piece;
     const seed = Math.round(x * 3 + z * 7);
     const rand = math.seededRandom(Math.abs(seed) + 11);
-    add('rock', bake(rockColumn(r, h, 13, seed, { jitter: 0.25, taper: 0.06, rings: 4, dome: 0.6 }), transform(x, y, z, rand() * 6)));
-    const top = y + h / 2;
-    // Columns crowd the top, tallest towards the arena's middle.
+    const base = y - h / 2;
+    // Full radius up to well above a kart's roof, then the mass shoulders in.
+    const mass = rockMass([[r + 0.15, 0], [r + 0.1, 3.4], [r * 0.9, 4.8], [r * 0.74, 6.2], [r * 0.5, h + 0.6], [0, h + 0.9]], 11, seed, 0.6);
+    add('rock', bake(mass, transform(x, base, z, rand() * 6)));
+    const top = base + h;
+    // Basalt columns crowd the top, tallest towards the arena's middle.
     const inward = Math.atan2(-z, -x);
-    for (let i = 0; i < 7; i++) {
-      const a = inward + (rand() - 0.5) * 3.6;
-      const d = rand() * r * 0.6;
-      const cr = 1.6 + rand() * 1.5;
-      const ch = 2 + rand() * 5 + (Math.cos(a - inward) > 0.3 ? 2 : 0);
+    for (let i = 0; i < 8; i++) {
+      const a = inward + (rand() - 0.5) * 3.4;
+      const d = rand() * r * 0.55;
+      const cr = 1.3 + rand() * 1.3;
+      const ch = 2.5 + rand() * 4.5 + (Math.cos(a - inward) > 0.3 ? 3 : 0);
       const cx = x + Math.cos(a) * d;
       const cz = z + Math.sin(a) * d;
-      add('rock', bake(rockColumn(cr, ch, 6, seed + i * 17, { jitter: 0.12, taper: 0.1, rings: 1, dome: 0.35 }), transform(cx, top + ch / 2 - 0.4, cz, rand() * 6)));
+      add('rock', bake(rockColumn(cr, ch, 6, seed + i * 17, { jitter: 0.1, taper: 0.12, rings: 1, dome: 0.3 }), transform(cx, top + ch / 2 - 1.2, cz, rand() * 6)));
     }
     // A glowing fissure ring where the formation meets the lava.
     const ring = new THREE.TorusGeometry(r + 0.05, 0.12, 3, 40);
@@ -576,14 +609,16 @@ export class VolcanoView extends ArenaView {
     const { radius: r, height: h } = piece;
     const seed = Math.round(x * 5 - z * 3);
     const rand = math.seededRandom(Math.abs(seed) + 5);
-    add('rock', bake(rockColumn(r, h, 7, seed, { jitter: 0.16, taper: 0.08, rings: 2, dome: 0.4 }), transform(x, y, z, rand() * 6)));
-    const top = y + h / 2;
+    const base = y - h / 2;
+    const mass = rockMass([[r + 0.1, 0], [r + 0.05, 1.8], [r * 0.86, h * 0.62], [r * 0.6, h * 0.9], [r * 0.3, h + 0.3], [0, h + 0.4]], 8, seed, 0.4);
+    add('rock', bake(mass, transform(x, base, z, rand() * 6)));
+    const top = base + h;
     for (let i = 0; i < 3; i++) {
       const a = rand() * Math.PI * 2;
       const d = rand() * r * 0.45;
       const cr = r * (0.3 + rand() * 0.22);
       const ch = 1.2 + rand() * 2.8;
-      add('rock', bake(rockColumn(cr, ch, 6, seed + i * 13, { jitter: 0.08, taper: 0.1, rings: 1, dome: 0.2 }), transform(x + Math.cos(a) * d, top + ch / 2 - 0.3, z + Math.sin(a) * d, rand() * 6)));
+      add('rock', bake(rockColumn(cr, ch, 6, seed + i * 13, { jitter: 0.08, taper: 0.12, rings: 1, dome: 0.2 }), transform(x + Math.cos(a) * d, top + ch / 2 - 1, z + Math.sin(a) * d, rand() * 6)));
     }
   }
 
@@ -1006,21 +1041,13 @@ totalEmissiveRadiance *= vColor.r;
     caldera.name = 'caldera';
     caldera.renderOrder = -5;
 
-    // Lava falls down the inner face of the caldera
+    // The caldera floor between the stadium and the walls.
+    const groundGeo = new THREE.RingGeometry(90, 160, 64, 1);
+    groundGeo.rotateX(-Math.PI / 2);
+    const ground = new THREE.Mesh(groundGeo, new THREE.MeshBasicMaterial({ color: '#150806' }));
+    ground.position.y = -0.6;
+    ground.name = 'caldera-floor';
     const glow = [];
-    for (let f = 0; f < 9; f++) {
-      const i = Math.floor(rand() * N);
-      const a = (i / N) * Math.PI * 2 + (rand() - 0.5) * 0.01;
-      const steps = [2, 1, 0].map((k) => {
-        const [r, y] = rings[k](i);
-        return [Math.cos(a) * (r - 2), y - (k === 2 ? 2 : 0), Math.sin(a) * (r - 2)];
-      });
-      const width = 2.5 + rand() * 4;
-      for (let s = 0; s < 2; s++) {
-        const g = bar(steps[s], steps[s + 1], width);
-        glow.push(colorize(g, s === 0 ? '#ff6a1a' : V.lava, s === 0 ? 1.6 : 2.2));
-      }
-    }
 
     // The volcano: a cone on the horizon with a glowing crater and lava rivers.
     const va = -1.0;
@@ -1101,10 +1128,10 @@ totalEmissiveRadiance *= vColor.r;
         bands.push(colorize(bake(band, transform(x, y, z)), V.orange, 2.2));
       }
       bands.push(colorize(bake(new THREE.BoxGeometry(1.2, 1.2, 1.2), transform(x, h + 0.2, z)), '#ff3355', 3));
-      for (let p = 0; p < 4; p++) {
+      for (let p = 0; p < 6; p++) {
         steam.push({
-          pos: [x, h, z], size: 9 + rand() * 7, speed: 0.05 + rand() * 0.03, rise: 46 + rand() * 20, phase: (p + rand() * 0.5) / 4,
-          color: '#9c8f88',
+          pos: [x, h, z], size: 16 + rand() * 10, speed: 0.04 + rand() * 0.02, rise: 50 + rand() * 20, phase: (p + rand() * 0.5) / 6,
+          color: '#8c807a',
         });
       }
     }
@@ -1123,14 +1150,14 @@ totalEmissiveRadiance *= vColor.r;
     }
     const plume = createPuffs(smoke, { glow: '#c2461a', opacity: 0.9, wind: [0.8, 0.35] });
     plume.name = 'volcano-plume';
-    const steamPuffs = createPuffs(steam, { glow: '#d8c8bc', opacity: 0.32, wind: [0.5, 0.2] });
+    const steamPuffs = createPuffs(steam, { glow: '#b8aaa2', opacity: 0.2, wind: [0.5, 0.2] });
     steamPuffs.name = 'steam';
     this.plumes = new THREE.Group();
     this.plumes.add(plume, steamPuffs);
     this.puffMats = [plume.material, steamPuffs.material];
 
     this.embers = createEmbers(520, rand);
-    this.group.add(caldera, coneMesh, backdropGlow, craterLight, stackMesh, bandMesh, this.plumes, this.embers);
+    this.group.add(ground, caldera, coneMesh, backdropGlow, craterLight, stackMesh, bandMesh, this.plumes, this.embers);
   }
 
   updateTiles(sim) {

@@ -156,63 +156,51 @@ export function basaltTextures() {
     putField(ctx, size, (i) => {
       const edge = clamp01((w.f2[i] - w.f1[i]) / 7);
       const k = (0.62 + n[i] * 0.62) * cellTone[w.id1[i]] * (0.45 + 0.55 * smooth(edge));
-      return [52 * k, 36 * k, 30 * k];
+      return [44 * k, 31 * k, 27 * k];
     });
     putField(ectx, size, (i) => {
       const gap = w.f2[i] - w.f1[i];
-      if (gap > 4.5 || hash2(w.id1[i], w.id2[i]) > 0.3) return [0, 0, 0];
-      const g = (1 - gap / 4.5) ** 1.6 * (0.55 + 0.45 * n[i]);
+      if (gap > 4 || hash2(w.id1[i], w.id2[i]) > 0.22) return [0, 0, 0];
+      const g = (1 - gap / 4) ** 1.6 * (0.55 + 0.45 * n[i]);
       return [255 * g, 92 * g, 18 * g];
     });
     speckle(ctx, size, size, 2400, rand, ['#3d2c25', '#140d0b', '#4a362c', '#0e0908']);
-    const cracks = crackPaths(size, rand, 7);
-    strokePaths(ctx, size, cracks, '#070403', 3);
-    const glowing = cracks.filter(() => rand() < 0.6);
+    const cracks = crackPaths(size, rand, 5, { steps: [8, 16], stride: [5, 10], branch: 0.08 });
+    strokePaths(ctx, size, cracks, '#070403', 2.5);
+    const glowing = cracks.filter(() => rand() < 0.4);
     ectx.globalCompositeOperation = 'lighter';
-    strokePaths(ectx, size, glowing, 'rgba(255, 70, 10, 0.35)', 7);
-    strokePaths(ectx, size, glowing, 'rgba(255, 170, 60, 0.95)', 1.6);
+    strokePaths(ectx, size, glowing, 'rgba(255, 70, 10, 0.25)', 6);
+    strokePaths(ectx, size, glowing, 'rgba(255, 150, 50, 0.8)', 1.3);
     return { map: toTexture(c, { anisotropy: 8 }), emissive: toTexture(e, { anisotropy: 8 }) };
   });
 }
 
-/** Columnar basalt for rock formations and the cliffs of the lava channels (4 m tile). */
+/** Weathered basalt for rock formations and the cliffs of the lava channels (4 m tile). */
 export function rockTextures() {
   return cached('volcano-rock', () => {
     const size = 256;
     const rand = math.seededRandom(311);
-    const streak = noiseField(size, 312, [8, 16, 32], [1, 0.12]);
-    const grain = noiseField(size, 313, [16, 64]);
+    const n = noiseField(size, 312, [4, 8, 16, 32]);
+    const grain = noiseField(size, 313, [32, 64]);
+    const w = worleyField(size, 5, 314);
     const [c, ctx] = makeCanvas(size, size);
     putField(ctx, size, (i) => {
-      const x = i % size;
-      const col = Math.abs(Math.sin((x / size) * Math.PI * 5 + streak[i] * 2.4));
-      const k = (0.5 + streak[i] * 0.55 + grain[i] * 0.25) * (0.55 + 0.45 * smooth(clamp01(col * 3)));
-      return [46 * k, 33 * k, 28 * k];
+      const y = Math.floor(i / size);
+      // Faint layers in the rock, and cracks between blocks.
+      const strata = 0.88 + 0.12 * Math.sin((y / size) * Math.PI * 8 + n[i] * 5);
+      const edge = smooth(clamp01((w.f2[i] - w.f1[i]) / 5));
+      const k = (0.5 + n[i] * 0.6 + grain[i] * 0.2) * strata * (0.55 + 0.45 * edge);
+      return [44 * k, 32 * k, 28 * k];
     });
-    // Horizontal joints in the columns
-    ctx.strokeStyle = 'rgba(6, 3, 2, 0.8)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 9; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + 18 + rand() * 30, y + (rand() - 0.5) * 6);
-      ctx.stroke();
-    }
-    speckle(ctx, size, size, 900, rand, ['#4a372d', '#0f0a08']);
+    speckle(ctx, size, size, 900, rand, ['#4a372d', '#0f0a08', '#3a2a22']);
     const [e, ectx] = makeCanvas(size, size);
-    ectx.fillStyle = '#000';
-    ectx.fillRect(0, 0, size, size);
-    // Thin magma veins running up the rock
-    const veins = crackPaths(size, rand, 4, { steps: [8, 14], stride: [6, 12], branch: 0.2 });
-    for (const v of veins) {
-      v.pts = v.pts.map(([x, y], i) => [v.pts[0][0] + (x - v.pts[0][0]) * 0.35, v.pts[0][1] - i * 11]);
-    }
-    strokePaths(ctx, size, veins, '#0a0504', 3);
-    ectx.globalCompositeOperation = 'lighter';
-    strokePaths(ectx, size, veins, 'rgba(255, 70, 10, 0.4)', 6);
-    strokePaths(ectx, size, veins, 'rgba(255, 160, 50, 0.95)', 1.4);
+    putField(ectx, size, (i) => {
+      // A few of the cracks between blocks glow.
+      const gap = w.f2[i] - w.f1[i];
+      if (gap > 3 || hash2(w.id1[i], w.id2[i]) > 0.22) return [0, 0, 0];
+      const g = (1 - gap / 3) ** 2 * (0.5 + 0.5 * n[i]);
+      return [255 * g, 84 * g, 16 * g];
+    });
     return { map: toTexture(c), emissive: toTexture(e) };
   });
 }
@@ -520,7 +508,7 @@ export function puffTexture() {
       for (let x = 0; x < size; x++) {
         const i = y * size + x;
         const d = Math.hypot(x - size / 2 + 0.5, y - size / 2 + 0.5) / (size / 2);
-        const a = clamp01(1 - d) ** 1.5 * (0.45 + 0.75 * n[i]);
+        const a = clamp01(1 - d) ** 2 * (0.5 + 0.7 * n[i]);
         img.data[i * 4] = 255;
         img.data[i * 4 + 1] = 255;
         img.data[i * 4 + 2] = 255;

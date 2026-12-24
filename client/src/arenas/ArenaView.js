@@ -404,8 +404,8 @@ export class ArenaView {
     this.group.add(this.padMesh, new THREE.Mesh(merge(frames), this.mat.neon));
   }
 
-  buildGates({ ring = ACCENTS.cyan, arcs = ACCENTS.orange } = {}) {
-    this.gateColor = ring;
+  buildGates({ ring: ringColor = ACCENTS.cyan, arcs = ACCENTS.orange } = {}) {
+    this.gateColor = ringColor;
     const ringGeo = new THREE.TorusGeometry(1, 0.055, 6, 48);
     const arcGeo = new THREE.TorusGeometry(1.14, 0.035, 4, 24, Math.PI / 2.2);
     const discGeo = new THREE.CircleGeometry(0.96, 32);
@@ -415,7 +415,7 @@ export class ArenaView {
       group.position.set(...gate.pos);
       group.rotation.y = gate.yaw;
       group.scale.setScalar(gate.radius);
-      const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ring).multiplyScalar(2) });
+      const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ringColor).multiplyScalar(2) });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       const spinner = new THREE.Group();
       for (let i = 0; i < 3; i++) {
@@ -425,12 +425,12 @@ export class ArenaView {
       }
       const disc = new THREE.Mesh(discGeo, this.mat.glow.clone());
       disc.material.opacity = 0.22;
-      disc.material.color.set(ring);
+      disc.material.color.set(ringColor);
       // Beam down to the floor so the floating gate reads as anchored
       const beamHeight = Math.max(0.5, gate.pos[1] - gate.radius);
       const beam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.05, 0.05, beamHeight / gate.radius, 6, 1, true),
-        new THREE.MeshBasicMaterial({ color: ring, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
+        new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
       );
       beam.position.y = -1 - beamHeight / gate.radius / 2;
       group.add(ring, spinner, disc, beam);

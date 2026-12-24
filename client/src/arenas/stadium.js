@@ -22,6 +22,7 @@ const PALETTES = {
     robot: ['#5a6390', '#6d77a8', '#4f5884'],
     rowA: '#1a2352', rowB: '#141c45', wall: '#0f1636', cap: '#1b2554', tower: '#141b40', head: '#262f5c', post: '#1d2652',
     lens: '#e8fbff', hull: '#2a3566', strut: '#1d244c', rotor: '#1a2147', conduit: '#19e3ff',
+    beams: ['#19e3ff', '#ff2bd6'],
   },
   volcano: {
     a: '#ff7a1a', b: '#ff3d1a', c: '#ffd21a', d: '#ffb22a', e: '#ffe08a',
@@ -31,6 +32,7 @@ const PALETTES = {
     robot: ['#6e6862', '#86807a', '#5c5752'],
     rowA: '#2b2421', rowB: '#221c1a', wall: '#1a1513', cap: '#2e2724', tower: '#221d1b', head: '#3a3330', post: '#2c2522',
     lens: '#fff1d6', hull: '#3c3633', strut: '#2a2523', rotor: '#25201e', conduit: '#ff7a1a',
+    beams: ['#ffc890', '#ffe6b8'],
   },
 };
 let P = PALETTES.neon;
@@ -437,7 +439,7 @@ function createSearchlights(lamps) {
   const length = 230;
   const geo = new THREE.CylinderGeometry(15, 0.7, length, 18, 1, true);
   geo.translate(0, length / 2, 0);
-  const mats = [beamMaterial(P.a), beamMaterial(P.b)];
+  const mats = [beamMaterial(P.beams[0]), beamMaterial(P.beams[1])];
   const group = new THREE.Group();
   group.name = 'searchlights';
   const beams = lamps.map((lamp, i) => {
