@@ -7,14 +7,14 @@ These notes are for developers who will extend Nitro Mayhem in later phases. The
 All game rules live in `shared/`: physics, kart handling, combat, abilities, pickups, bots, match rules, gates, barriers and events.
 
 - `shared/` is plain JavaScript plus Rapier. It does not touch the DOM, Three.js or `window`.
-- The unit tests run it in Node, so the future Colyseus server can run the same simulation and stay authoritative.
+- The unit tests run it in Node, and the Colyseus game server (`server/`) runs the same simulation as the only authoritative one (see Online play).
 - `client/` only reads simulation state and draws it. It never moves a physics body itself; the only exception is the debug `teleport` used by tests.
 
 ```
 input devices ──► InputManager.sample() ──► { throttle, steer, handbrake, nitro, recover,
                                                 │  ability, cycle, slot }
-                                                │   (sanitizeInput validates the same shape
-                                                ▼    for network input later)
+                                                │   (sanitizeInput validates the same shape;
+                                                ▼    online it is quantized and sent)
           MatchSession.step(playerInput)   60 Hz, fixed
             ├─ BotBrain.think() per bot ──► the bots' inputs (same shape as the player's)
             ├─ Match.beforeStep()            countdown, input lock
@@ -71,7 +71,7 @@ Events emitted:
 
 - `Match.afterStep` scores from `damage`, `destroyed` and `driftEnd`.
 - `Game.handleEvent` in the client turns events into effects, camera shake, HUD toasts, the kill feed and banners.
-- Online play in Phase 5 can send the same events to clients.
+- Online, the server sends the same events to every player (message `e`), and `NetSession` hands them to the same `Game.handleEvent`. The `trailSegment` event exists for this: it tells clients where an electric trail was laid.
 
 ## One match (`shared/src/match/`)
 
@@ -82,7 +82,7 @@ Events emitted:
 - Looks: the player's equipped cosmetics, and a random look for each bot from its own seeded generator.
 - In Bot Battle, a `MatchTracker` (see Progression).
 
-The client calls `step(playerInput)` at the fixed rate. The unit tests call it in a loop to play whole matches headless, and the Phase 5 server can do the same.
+The client calls `step(playerInput)` at the fixed rate. The unit tests call it in a loop to play whole matches headless. The game server's `OnlineMatch` does the same, with seats for people and bots.
 
 `MatchSession.step` runs, in order:
 1. `direct()`: the match director.
@@ -115,7 +115,7 @@ The client then hands each event to `Game.handleEvent`.
 
 ## Progression (`shared/src/progression/`)
 
-Everything about earning lives in `shared/` as pure functions on a plain profile object, so the Phase 5 server can run the same rules.
+Everything about earning lives in `shared/` as pure functions on a plain profile object. The game server builds each online player's report with the same `buildMatchReport`.
 
 - **`MatchTracker`** watches the session's events during a Bot Battle and counts what missions and achievements need beyond the match stats: level-3 drifts, big air, capsules, pods, near misses, gates, abilities used, streaks.
 - **`session.report()`** returns the player's line for the finished match: placing, difficulty, stats and per-match bests. Free Drive has no report.
@@ -129,6 +129,63 @@ Everything about earning lives in `shared/` as pure functions on a plain profile
 - **`sanitizeProfile`** cleans anything loaded from storage: numbers are clamped, unknown ids dropped, and an equipped item that is not owned falls back to the default.
 
 On the client, `storage/profile.js` loads and saves the profile in LocalStorage (`nitro-mayhem:profile:v1`). The Zustand store holds it; its actions (`recordMatch`, `buyItem`, `equipItem`, `refreshProfile`) call the shared functions and save.
+
+## Online play (`server/`, `shared/src/net/`, `client/src/networking/`)
+
+```
+ browser (each player)                                  game server (one process, many rooms)
+ ─────────────────────                                  ─────────────────────────────────────
+ InputManager ─► NetSession.step(input)   60 Hz         BattleRoom.tick()                60 Hz
+                  ├─ quantize, number, keep             ├─ InputGate.next() per person ─┐
+                  ├─ NetClient.sendInputs ── 2 per msg ─►│   (rate, order, late inputs)  │
+                  ├─ predict own kart                   ├─ OnlineMatch.step(inputs) ◄───┘
+                  └─ place other karts (100 ms back)    │    bots think, sim.step, Match scores
+                                                        ├─ captureOwn(): your kart after your input
+ receive(snapshot) ◄──────── binary, 30 Hz ─────────────┤ every 2nd tick: events, then snapshots
+ receiveEvents     ◄──────── msgpack, before it ────────┤
+ room.state        ◄──────── Colyseus state, 10 Hz ─────┤ seats, names, scores, phase, host
+ receiveReport     ◄──────── at the end of a match ─────┘ XP and coins report per person
+```
+
+**Rooms** (`server/src/rooms/BattleRoom.js`)
+- One room type, `battle`, filtered by `kind` (`public` or `private`). A private room's id is its code (`matchmaking/roomCodes.js`) and it is hidden from matchmaking; friends join it with `joinById`.
+- A room holds one `OnlineMatch` per round (`newRound`): the waiting lobby, then countdown, playing and ended. When the results time runs out, `m.finished` makes the next round. People keep their seats; bots leave.
+- Seats `k0`–`k7` always exist as vehicles. An empty seat's kart is taken out of the simulation (`sim.deactivateVehicle`). A person takes an empty seat first, then a bot's. A seat that changes hands gets a new `epoch` (one counter for the whole room, so it never repeats), fresh stats (`Match.setParticipant`) and a respawn.
+- The room's synchronised state (`rooms/state.js`) holds what the UI lists: phase, round, code, host, bots on/off, and per seat the kind, name, paint, look, connection and score. Movement never goes through it.
+- `updateLock()` closes the room when it is full, and public rooms near the end of a match or during results.
+
+**Messages** (`MSG` in `shared/src/net/protocol.js`)
+
+| Type | Direction | Format | Content |
+| --- | --- | --- | --- |
+| `i` | client → server | bytes | First sequence number and 1–8 quantized inputs |
+| `s` | server → client | bytes | Snapshot: tick, acknowledged input, your seat, phase, round, phase timer, every seat's kart, pickups, orbs, then your own kart in full |
+| `e` | server → all | msgpack | Game events since the last snapshot, minus server-only ones (`energy`, barrier events) |
+| `r` | server → one | msgpack | `{ round, report }`: that person's match report, sent when the match ends |
+| `n` | server → one | msgpack | `{ text }`: a notice, such as why the host cannot start |
+| `start` | host → server | none | Start the match in a private room |
+
+Colyseus removes a client that sends a type the room does not handle.
+
+**The codec** (`shared/src/net/codec.js`) writes and reads snapshots and inputs with `ByteWriter`/`ByteReader` (little-endian). `readSnapshot` and `decodeInputs` return `null` for anything malformed instead of throwing. `writeOwnState`/`applyOwnState` carry everything prediction needs to restart a kart exactly: body pose and velocities, drift, nitro, combo, gate cooldowns, status effects, health, energy and loadout. A unit test checks that a kart restored this way drives on identically.
+
+**Inputs** (`server/src/validation/InputGate.js`): one gate per person. `receive()` checks and queues; `next()` hands out one input per step. When no input is waiting it repeats the last one and counts a `debt`; once late inputs pile up beyond one packet it skips that many, so the server takes one step per client input. `settled` is true after a step that used a new input with no debt open, and only then does the room capture the person's own kart state for their snapshots (`captureOwn`). A debt no late input makes up within 8 steps is dropped: that client lost the time, and it corrects once.
+
+**Prediction** (`client/src/networking/NetSession.js`)
+- The browser keeps its own `Simulation` with the same arena, combat off. Your kart is dynamic and stepped by your inputs; the other karts are kinematic bodies placed from snapshots, so you bump into them where you see them.
+- Each step records your kart's state by sequence number. `reconcile()` compares the snapshot's own state with the record at the acknowledged number. Within tolerance (3 cm, 0.15 m/s, a tiny rotation, same drift state) only the status is copied. Otherwise the kart takes the server's state and the pending inputs are replayed with `stepWorld`; the difference goes into `renderOffset`, which decays at 12 per second.
+- Moving hazards run on server time: `tickOffset` (snapshot tick minus acknowledged input) turns an input number into the server tick it will run on.
+- Other karts are drawn at `clockTick − 6` (100 ms), between the two snapshots around that tick. A changed warp counter (a respawn or teleport) jumps instead of sliding.
+- Events are renamed to the local ids (your seat becomes `player`). Events your prediction already made (drifts, boosts, gates, landings, nitro) are dropped for your kart; events about other karts wait until their drawn kart reaches that tick.
+- A new round (`round` or seat in a snapshot changes) makes a new `NetSession`, keeping the input numbering, because the server's gate refuses numbers it has already seen.
+
+**Testing it.** `createGameServer({ port: 0, timings })` starts a server on a free port with short timings; `server/test/room.test.js` drives real rooms with `NetClient` in Node, including a prediction run with simulated lag. The browser tests (`e2e/online.spec.js`) get a server from the Playwright config, open a second browser context as a second player, and use `?lag=` and the browser's offline mode.
+
+**Adding a message:**
+1. Add its type to `MSG`.
+2. Register a handler in `BattleRoom.onCreate` (an unhandled type disconnects the client), and check everything in it: it comes from the client.
+3. On the client, add it to `NetClient`'s handlers and hand it to `Game.wireNet`.
+4. Keep anything sent every tick in the binary snapshot, not in msgpack or the synchronised state.
 
 ## Combat (`shared/src/combat/`)
 
@@ -269,7 +326,8 @@ All sound is synthesised with the Web Audio API; there are no audio files.
 
   Wheel rays hit STATIC, MOVER, PROP and VEHICLE, so karts can drive over blocks and each other. Camera rays hit STATIC and MOVER only, so the camera does not snap in front of loose blocks. Plasma orbs check STATIC, MOVER and PROP, so they burst on walls and barriers.
 - **Inputs** are always sanitized: axes are clamped to [−1, 1], NaN becomes 0, and buttons are strict booleans.
-- **Bots are tagged.** Every bot participant has `isBot: true`, and every place that shows a name shows the BOT tag. Never present a bot as a real player.
+- **Bots are tagged.** Every bot participant has `isBot: true`, and every place that shows a name shows the BOT tag. Never present a bot as a real player, online or off.
+- **Never trust the client.** The server uses a client's inputs (after the gate), its chosen name if it is a valid guest name, and its look after `sanitizeLook`. Scores, hits, pickups and rewards are worked out on the server.
 
 ## Tuning the kart (`shared/src/config/vehicles.js`)
 

@@ -2,9 +2,10 @@
 
 A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
 
-**Current state: Phase 4, progression, is done.** It waits for the owner's review before Phase 5. The game has two modes:
+**Current state: Phase 5, multiplayer, is done.** It waits for the owner's review before Phase 6. The game has three modes:
 
 - **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
+- **Online Battle:** the same match against real players on the game server, by Quick Play or in a private room. Empty seats can hold bots, always tagged BOT.
 - **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
 
 There is one kart class, with four cosmetic bodies, and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
@@ -21,7 +22,14 @@ Phase 4 added the following:
 - A 3D garage with 58 cosmetics in 9 categories: bodies, paint, wheels, spoilers, decals, drivers, boost trails, wreck effects and victory animations.
 - Daily missions, weekly challenges, 20 achievements, career stats and personal records.
 
-Vehicle classes, more arenas, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+Phase 5 added the following:
+- An authoritative game server (`server/`, Colyseus) that runs the same simulation as the game.
+- **Quick Play:** one click from the title. The room waits 12 s for real players, then bots fill the empty seats; a player who joins later takes a bot's seat.
+- **Private rooms:** a five-character code and an invite link, up to 8 players. The creator chooses bots on or off, and the host starts each match.
+- Client prediction for your own kart, smooth interpolation for everyone else, and reconnection that keeps your seat.
+- Server-side input checks: rate limits, sequence checks, and removal of clients that flood or send garbage.
+
+Vehicle classes, more arenas and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ## Requirements
 
@@ -40,13 +48,28 @@ npm run dev        # development server at http://127.0.0.1:5173
 | `npm run dev` | Vite development server with hot reload |
 | `npm run build` | Production build into `client/dist/` |
 | `npm run preview` | Serves the production build at http://127.0.0.1:4173 |
-| `npm test` | Unit tests for the simulation, progression, kart parts and sound models (Vitest, Node only, no browser) |
-| `npm run test:e2e` | Builds, then runs the browser tests (Playwright) |
+| `npm run server` | Starts the game server on port 2567 (needed for Online Battle) |
+| `npm run server:dev` | The game server, restarted when its files change |
+| `npm test` | Unit tests for the simulation, progression, kart parts, sound models, network code and the game server (Vitest, Node only, no browser) |
+| `npm run test:e2e` | Builds, then runs the browser tests (Playwright). Starts its own game server |
 | `npm run test:all` | Unit tests, then build and browser tests |
+
+### Playing online on your own machine
+
+Run the game server in a second terminal:
+
+```bash
+npm run server     # ws://127.0.0.1:2567
+npm run dev
+```
+
+The game connects to port 2567 on the host that served the page, so other devices on your network can join through your computer's address (for example `http://192.168.1.20:5173`). To try a private room alone, open a second browser window (a private window has its own profile and name), create a room in one and join with its code or invite link in the other.
+
+`?lag=150` in the page URL adds 150 ms of round trip to every message in that tab (0–1000), for trying prediction on a fast network. The server can add the same delay to everyone with `SIMULATE_LATENCY_MS`.
 
 ### Browser tests
 
-The browser tests drive the real production build in headless Chromium with GPU-backed WebGL. Install Playwright's Chromium once:
+The browser tests drive the real production build in headless Chromium with GPU-backed WebGL. They also start a game server on port 2567 with short waits and 20-second matches, so port 2567 must be free. Install Playwright's Chromium once:
 
 ```bash
 npx playwright install chromium
@@ -62,15 +85,24 @@ The preset test runs a bot battle with eight karts and prints frame rate, draw c
 
 - You against seven bots. Every bot shows a **BOT** tag above its kart, on the scoreboard and on the results screen.
 - A 3-second countdown with the karts held still, then 3 minutes. The last 10 seconds are announced.
-- **Scoring:** 100 points per elimination and 40 per assist. Ties are broken by eliminations, then fewest deaths, then damage dealt.
+- **Scoring:** 100 points per elimination and 40 per assist. Ties are broken by eliminations, then fewest deaths, then damage dealt. Drivers level on all of these share the lower place, and a win needs at least one point: a draw is nobody's win.
 - A wrecked kart respawns after 3 seconds, away from enemies when possible. It is protected for 3 seconds, or until it attacks.
 - **Results:** rank, score, eliminations, deaths, assists, damage and drift points for every driver. Play again starts a fresh match; Main menu returns to the title.
+
+**Online Battle** (ONLINE and PRIVATE ROOM on the title screen):
+
+- The same three-minute match and scoring as Bot Battle, on the game server, for up to 8 players.
+- **Quick Play** (ONLINE): one click puts you in a public room. You drive freely in the lobby while it waits 12 s for more people; then bots fill the empty seats and the countdown starts. Someone who joins during a match takes a bot's seat; nobody joins in the last 30 s.
+- **Private room:** create one (bots on or off) and share its code or invite link, or join a friend's by code. The host starts each match. With bots off, at least two players are needed.
+- After the results the room starts the next lobby by itself. Leave from the menu (the match does not pause online).
+- Players get a random guest name such as NeonViper42. NEW NAME in the private room dialog picks another.
+- If the connection drops, the game reconnects to the same seat for up to 20 s.
 
 **Free Drive:** no timer, no bots and no damage. Use it to practise driving. It earns no XP or coins.
 
 ## Progression
 
-- **XP and levels:** every finished Bot Battle pays XP, win or lose. More for takedowns, assists, damage, drifting and a high finish. Hard bots pay × 1.35, Easy × 0.75. Levels go up to 50.
+- **XP and levels:** every finished Bot Battle or Online Battle pays XP, win or lose. Online, the server works out each player's result and rewards; they pay like Normal bots. More for takedowns, assists, damage, drifting and a high finish. Hard bots pay × 1.35, Easy × 0.75. Levels go up to 50.
 - **Coins:** paid by matches, missions and achievements. They only buy cosmetics. There is no real-money shop.
 - **Garage** (title screen): preview any item on a turntable, owned or not, then buy or equip it. Drag to turn the kart. Items unlock as free defaults, by level, with coins, or from achievements. Nothing in the garage changes how a kart drives.
 - **Challenges** (title screen): three daily missions (new at local midnight), three weekly challenges (new on Monday), achievements with coin and item rewards, career stats and personal records.
@@ -173,7 +205,7 @@ All presets use dynamic resolution. Render resolution drops in steps when frames
 
 ```
 shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser APIs,
-          so the future game server can run the same physics.
+          so the game server runs the same physics.
   src/config/      Balance data: kart tuning (vehicles.js), arena layouts (arenas/),
                    abilities.js, combat.js (health, energy, respawn, scoring),
                    bots.js (difficulty, personalities, roster), match.js (modes),
@@ -189,10 +221,24 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
   src/progression/ Levels, MatchTracker (what a match counts for missions) and
                    the profile rules: rewards, missions, achievements, buying,
                    equipping, cleaning a loaded save
+  src/net/         What client and server agree on: protocol.js (rates, limits,
+                   message types, room codes), codec.js (binary inputs and
+                   snapshots), binary.js, names.js (guest names)
   test/            Vitest unit tests
+server/   The authoritative game server (Node, Colyseus)
+  src/rooms/       BattleRoom (one room: seats, rounds, messages, snapshots) and
+                   its synchronised state (state.js)
+  src/simulation/  OnlineMatch: the match on the server, with seats for people
+                   and bots
+  src/validation/  InputGate: rate limits and order checks for each player's inputs
+  src/matchmaking/ Private room codes
+  src/config.js    Timings and environment variables
+  test/            Room, matchmaking, prediction and input tests against a real server
 client/   The browser game (Vite, Three.js, React for menus, Zustand for UI state)
   src/core/        Game wiring, the fixed-step loop, fullscreen and landscape
                    handling on phones (screenMode.js)
+  src/networking/  NetClient (the connection to a room) and NetSession (an online
+                   match: prediction, reconciliation, interpolation)
   src/audio/       Synthesised sound: AudioEngine (Web Audio graph and mixer),
                    recipes.js (every sound effect), EngineSound, Music, and
                    GameAudio (connects game events to sounds)
@@ -215,11 +261,47 @@ e2e/      Playwright browser tests
 docs/     Architecture notes
 ```
 
-`server/` (the Colyseus game server) arrives in Phase 5.
-
 ## Deployment
 
-`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 2.02 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
+The game has two parts that are deployed separately: the static client and the game server.
+
+### The client
+
+`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 2.10 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script; the multiplayer client library adds about 80 KB.
+
+Set the game server's address when building:
+
+```bash
+VITE_SERVER_URL=wss://game.example.com npm run build
+```
+
+Without it the game tries port 2567 on the host that served the page, which only suits local testing. A page served over HTTPS (every game portal) can only open `wss://` connections, so the server needs TLS.
+
+### The game server
+
+The server is a long-running Node.js process with WebSocket connections. It cannot run on static hosting or on serverless functions that stop between requests. Any host that runs a Node 22 process and passes WebSockets works: a small virtual server, or a container or app platform.
+
+```bash
+npm ci
+PORT=2567 npm run server
+```
+
+The server needs the `shared/` and `server/` folders and the root `package.json` and `package-lock.json`; `client/` is not used at run time.
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PORT` | 2567 | Port to listen on |
+| `SNAPSHOT_HZ` | 30 | Snapshots per second to each player (10–60). The simulation always runs at 60 Hz |
+| `QUICK_PLAY_WAIT` | 12 | Seconds a Quick Play room waits for people before bots fill it |
+| `MATCH_SECONDS` | 180 | Match length (10–900) |
+| `SIMULATE_LATENCY_MS` | 0 | Testing only: delay added to every message |
+
+- Put it behind a TLS-terminating proxy (or the platform's HTTPS) and point `VITE_SERVER_URL` at it as `wss://`. The proxy must allow WebSocket upgrades and keep idle connections open for at least a minute.
+- `GET /__healthcheck` answers 200 while the server is up, for the platform's health checks.
+- On SIGTERM or SIGINT it closes its rooms and exits.
+- One process keeps every room in memory. One eight-kart room needs about 0.4 ms of CPU per 60 Hz step on the development machine (about 2.5 % of one core), and about 20 KB/s of upload per player (snapshots are about 580 bytes, 30 a second). Running several processes behind one address needs Colyseus's shared presence and driver (Redis); that is not set up.
+- Rooms and matches live only in memory: restarting the server ends every match in progress.
+- A hosted server costs money every month, while it runs, whether anyone plays or not. Pick a region near most players; players far from it see more delay.
 
 The game portal SDK (ads, loading events, gameplay start and stop) is not integrated yet; that is Phase 7. Before uploading anywhere, check the portal's current developer requirements for file limits, SDK use and ad rules.
 
@@ -227,7 +309,7 @@ The game portal SDK (ads, loading events, gameplay start and stop) is not integr
 
 In development builds, or with `?debug` in the URL, the page exposes `window.__nitro` (the game object and `telemetry()`) for the browser tests. Through `game.debug` it also offers test cheats: set the timer or energy, end the match, damage the player, give an ability, clear cooldowns, grant coins and XP, reset the profile.
 
-The game is offline, so this only affects the person using it. It must be removed or locked down before online multiplayer (Phase 5). The authoritative server will also ignore anything a client claims.
+Offline this only affects the person using it. Online it cannot change a match: the server runs the only real simulation, scores every match and works out every reward, and it ignores anything a client claims. A cheat in an online match only changes that player's local copy until the next snapshot corrects it. The profile itself is still kept in the browser (see Progression), where its owner can edit it.
 
 ## Asset licensing
 
@@ -243,6 +325,8 @@ Third-party code libraries:
 | @dimforge/rapier3d-compat | 0.21.0 | Apache-2.0 |
 | react, react-dom | 19.3.1 | MIT |
 | zustand | 5.1.1 | MIT |
+| @colyseus/sdk (client) | 0.18.10 | MIT |
+| @colyseus/core, @colyseus/ws-transport, @colyseus/schema (server) | 0.18.30, 0.18.5, 5.0.53 | MIT |
 | vite, @vitejs/plugin-react | 8.4.5, 6.4.0 | MIT (build only) |
 | vitest | 5.1.2 | MIT (tests only) |
 | @playwright/test | 1.66.1 | Apache-2.0 (tests only) |

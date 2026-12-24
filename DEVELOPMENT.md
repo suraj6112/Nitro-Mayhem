@@ -9,8 +9,8 @@ Last updated: 2026-12-24
 | 1. Driving Prototype | Project setup, one kart, one arena, driving, drifting, camera, collisions, ramps, boost pads | **Done and tested** |
 | 2. Offline Combat | Seven bots, abilities, drift energy, health and destruction, scoring, a full three-minute match | **Done and tested** |
 | 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **Done and tested** |
-| 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | **Done and tested**; waiting for the owner's review |
-| 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | Not started |
+| 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | **Done and tested** |
+| 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | **Done and tested**; waiting for the owner's review |
 | 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | Not started |
 | 7. Production Readiness | Performance, bug fixing, portal SDK, production builds, backend deployment docs, store metadata | Not started |
 
@@ -402,6 +402,63 @@ Last updated: 2026-12-24
 - Each combination is merged into three meshes (paint, trim, glow) and cached, so eight karts stay at about the same draw calls as before.
 - Paint finishes and decals come from one shader, shared by every kart.
 
+## Phase 5: completed features
+
+**Game server** (`server/`)
+- Node 22 and Colyseus 0.18 over WebSockets. One room type, `battle`, matched by `kind`, so Quick Play and private rooms never mix.
+- It runs the same `shared/` simulation as the game, at 60 Hz, and it is the only real one. It moves every kart, scores, ends matches and works out each player's match report (XP, coins, missions). Clients only send inputs.
+- Each room has 8 seats (`k0` to `k7`): a person, a bot or empty. A round is a lobby, a countdown, the match and the results. The next round starts with the same people; the bots leave and new ones fill in.
+- Snapshots go out 30 times a second in a compact binary format, about 580 bytes:
+  - Every kart's position, rotation, velocity, steering and status.
+  - Orbs, pickups, the phase and its timer.
+  - At the end, the receiving player's own kart in full, for prediction.
+- Game events (takedowns, pickups, ability effects) go out just before the snapshots. Seats, names and scores go through Colyseus's synchronised state 10 times a second.
+- Rates and limits live in `shared/src/net/protocol.js`, room timings in `server/src/config.js`. The environment variables are listed in the README.
+
+**Matchmaking**
+- **Quick Play** joins an open public room or makes one:
+  - The lobby waits 12 s for people. Karts drive freely there, with no combat.
+  - Then bots fill the empty seats and the 3-second countdown starts. Eight people start at once.
+- **Late join:** someone who joins during a match takes a bot's seat, with fresh stats and spawn protection. Someone who leaves mid-match is replaced by a bot (bots on), or the seat empties. Public rooms take nobody in the last 30 s of a match or during the results.
+- **Private rooms:**
+  - A five-character code is the room's id. It uses letters and digits without 0, O, 1 and I, and it is unique among open rooms.
+  - Up to 8 people. The creator chooses bots on or off. With bots off, a match needs at least two people.
+  - The host (the creator, then whoever is next) starts each match.
+  - Quick Play never matches into a private room.
+- **Invite link:** `?room=CODE` opens the private room dialog with the code filled in.
+
+**Inputs and anti-cheat** (`server/src/validation/InputGate.js`)
+- The client sends every 60 Hz step's input, two to a message, with sequence numbers. Axes are packed into 8 bits, buttons into bit flags.
+- The gate drops repeated and old numbers. It accepts at most 66 inputs a second (with a burst of 24), keeps at most 8 waiting, and hands the simulation one input per step.
+- **A late input:** the server repeats the last one for that step. Once the late inputs pile up, it skips as many as it repeated, so the kart takes one server step per client input.
+- **No input for 20 steps** (a hidden tab): the kart lets go of the controls.
+- **Removal:** a client that sends far too many inputs (240 over the limit in 10 s) or more than 20 malformed messages is removed with close code 4001. Colyseus also drops clients above 90 messages a second, and any unknown message type.
+- Names must be guest names from the game's word lists, and looks are cleaned like a saved profile. Nothing else a client says is used.
+
+**Client** (`client/src/networking/`)
+- `NetClient` joins rooms, sends inputs, pings every 2 s and reports its status: connected, reconnecting or closed.
+- `NetSession` runs an online match in the browser:
+  - **Your own kart is predicted.** An input moves it at once and is kept until the server acknowledges it.
+  - **Reconciliation:** each snapshot is compared with the predicted state at the acknowledged input. On a mismatch the kart takes the server's state and replays the unacknowledged inputs; the visible jump is smoothed out over about 100 ms.
+  - **The server reports your kart as it was right after your input** (not after a repeated step), so a late packet does not cause a correction.
+  - **Other karts are drawn 100 ms in the past,** interpolated between snapshots. Their wheels are placed by local ray casts.
+  - **Moving hazards follow the server's clock,** so predicted bumps into them line up.
+  - **Events:** your own driving events (drifts, boosts, gates, landings) come from your prediction at once, and the server's copies are dropped. Events about other karts show when their drawn kart gets there.
+- **Reconnection:** after a network drop the game retries for up to 20 s and keeps the seat, with a "Reconnecting" banner. If it fails, a dialog offers the main menu.
+
+**Online screens**
+- **Title:** ONLINE (Quick Play in one click, showing your name) beside PLAY. PRIVATE ROOM opens a dialog to change your name, create a room (bots on or off) or join one by code. Pasting a whole invite link into the code box works too.
+- **Lobby panel** in the arena: the Quick Play countdown or "Waiting for the host", the players, and in private rooms the code with Copy code and Copy link. The host gets Start match.
+- **HUD:** ONLINE BATTLE · QUICK PLAY or PRIVATE ROOM, LOBBY in place of the timer, and the ping in green, yellow or red.
+- **Menu:** the match keeps running. Resume or Leave match; private rooms show their code.
+- **Results:** Back to the arena, Leave room, and the countdown to the next lobby.
+- **Errors** (no such code, room full, server unreachable) show on the title.
+
+**Progression online**
+- Online matches pay like Normal bot battles and count for missions and achievements. The texts that said "Bot Battle" now say "match".
+- The server builds each player's report; the client adds it to the profile in the browser.
+- **Draws:** drivers level on score, takedowns, deaths and damage share the lower place, and a win needs at least one point. This applies to Bot Battle too.
+
 ## Decisions and deviations from the spec
 
 - **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
@@ -426,6 +483,16 @@ Last updated: 2026-12-24
   - Triangles are not the bottleneck on the test GPU: removing the whole crowd did not change the frame rate (see known issue 1).
   - The crowd model was also cut from 64 to 40 triangles per fan, which saved about 38k triangles on High with no visible change.
 - **The stadium is decoration only.** Stands, towers and drones have no colliders and sit outside the walls or high above the track, so driving and the Phase 5 server are unaffected.
+- **Colyseus for rooms, our own snapshots for movement (Phase 5).** Colyseus's synchronised state carries what changes rarely: seats, names and scores. Kart movement uses a hand-packed binary snapshot, which is much smaller than general-purpose state patches.
+- **60 Hz simulation, 30 Hz snapshots.** The spec asks for about 30 Hz snapshots. The simulation keeps the same 60 Hz step as offline play, so handling is identical.
+- **Only your own kart is predicted.** Other karts are drawn 100 ms behind. Abilities are decided by the server, so using one shows after a round trip.
+- **Guest names, no accounts.** Names are an adjective, a noun and two digits from fixed word lists, so nobody can type an offensive name. Accounts come with the portal SDK (Phase 7).
+- **The profile stays in the browser.** The server decides what each online match is worth, but the total is kept in LocalStorage, where its owner can edit it. A server-side profile needs accounts.
+- **Online matches pay like Normal bots.** There is no difficulty to scale by.
+- **The invite link is a plain `?room=CODE` address.** The portal's own invite feature needs its SDK (Phase 7).
+- **Online matches do not pause.** The menu says so and offers Leave match instead of Restart.
+- **Results close by themselves online** when the next lobby starts, 12 s after the match.
+- **A draw is nobody's win.** Without this, two people idling in a private room could farm wins and win achievements: the seat order picked the winner of a 0–0 match.
 
 ## Pending
 
@@ -436,10 +503,13 @@ Follow-ups:
 - Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
 - Win back frame rate on weak GPUs (known issue 1). The measured costs point at the searchlights and the damage smoke; Medium could drop or simplify them.
 - Balance the reward amounts and prices after real players have tried them. The numbers live in `shared/src/config/progression.js` and `cosmetics.js`.
-- Phase 5 should keep the profile on the server for online matches; a LocalStorage profile can be edited by the player.
+- Accounts and a server-side profile, with the portal SDK (Phase 7). Until then the server works out online rewards, but they are stored in the browser.
+- Host the game server: choose a provider and a region, set up TLS, and build the client with `VITE_SERVER_URL` (see README). This costs money every month and is the owner's decision.
+- Play online with real people on real networks and phones, and measure how many rooms one server process can hold.
+- Lag compensation for abilities: the server judges hits where karts are on the server, not where the shooter saw them.
 - An idea for the owner: rewarded ads that give coins could come with the portal SDK in Phase 7.
 
-Current phase: Phase 4, Progression, is done and waits for the owner's review. Phase 5 (Multiplayer) does not start until it is confirmed.
+Current phase: Phase 5, Multiplayer, is done and waits for the owner's review. Phase 6 (Content Expansion) does not start until it is confirmed.
 
 ## Known issues
 
@@ -466,6 +536,7 @@ Current phase: Phase 4, Progression, is done and waits for the owner's review. P
      - The new resolution stepping: 150 rapid resolution changes in a bot battle did not lose the context.
    - **What the game does:** each time, it paused and showed its "Restoring graphics" overlay as designed. The failing tests caught the console warnings and the paused state.
    - The test browser starts with Chrome's flag that stops it blocking WebGL after a GPU reset.
+   - **Phase 5:** the final full run lost the context or failed a shader validation in 2 of 34 tests (both desktop, neither online). Both passed when run again; no driver event was logged.
 5. **Harmless console warnings after a context restore.** Once the WebGL context has been restored, the first graphics-preset change logs about 11 "object does not belong to this context" warnings. They come from dispose listeners inside three.js and have no visual or memory effect.
 6. **iPhone Safari cannot go fullscreen.**
    - Safari on iPhone has no fullscreen for web pages, so the game only requires landscape there.
@@ -475,7 +546,7 @@ Current phase: Phase 4, Progression, is done and waits for the owner's review. P
 9. **Large physics download.** Rapier's compat build inlines its WebAssembly: 1.67 MB gzipped of the 1.96 MB total. The non-compat build with a separate `.wasm` file would save roughly 1 MB, but it needs a Vite WebAssembly plugin.
 10. **Head-on wall crashes stop the kart dead.** Full-speed head-on hits stop the kart instead of bouncing it. This was not changed in Phase 2.
 11. **Touch-screen laptops start on Medium.** Touch detection treats them like tablets. Players can change the preset.
-12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Since Phase 4 it can also grant coins and XP (`grant`) and reset the profile (`resetProfile`). Damage from the cheat shows as "Test" in the kill feed. The game is offline, so this only affects the person using it. Remove it or lock it down before Phase 5 multiplayer.
+12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Since Phase 4 it can also grant coins and XP (`grant`) and reset the profile (`resetProfile`). Damage from the cheat shows as "Test" in the kill feed. Offline this only affects the person using it. Online the cheats cannot change a match: they only touch the player's local copy, which the next snapshot corrects, and the server ignores everything but inputs. The profile cheats still work, but the profile is the player's own and editable anyway (issue 15).
 13. **Playwright browser mismatch.** Playwright 1.66 expects Chromium build 1260, which is not installed on the development machine. The tests ran on the cached build 1228 through the config's fallback. `npx playwright install chromium` fixes this.
 14. **Garbled textures after one context restore.**
     - Seen once, in a headless test run that lost the WebGL context while a match was loading.
@@ -484,6 +555,77 @@ Current phase: Phase 4, Progression, is done and waits for the owner's review. P
 15. **Progress lives in one browser.** Clearing the site's data, private windows, or another browser or device start a new profile. The player can also edit the save; offline this only affects them.
 16. **The garage runs at 40–44 FPS at 1280×720 on the development machine** (GT 610), with about 12.7k triangles and 52 draw calls. Landscape phone emulation ran it at 60 FPS.
 17. **On phones the Challenges lists scroll.** At 360 px height about two and a half missions fit per column.
+18. **Online karts look alike at first.** Everyone starts with the same default paint, so until players buy others their karts differ only by nameplate.
+19. **Abilities online fire a round trip late.** The server decides every ability use, and other karts are drawn 100 ms behind, so at high ping an orb aimed at a kart can miss on the server. This has not been tried with real players yet.
+20. **Reconnection needs 5 s in the room.** The client library only reconnects rooms it has been in for at least 5 s; a drop sooner ends with the Disconnected dialog. A player removed by the server is not reconnected.
+21. **The server is not load-tested.** Tests used up to two browsers, or a few Node clients, at once. One eight-kart room costs about 0.4 ms per step on the development machine; how many rooms one process holds is unmeasured.
+22. **One server, one region.** Players far from it see more delay. There is no region choice or server list.
+23. **The multiplayer client library adds about 80 KB** gzipped to the game code.
+
+## Test results (2026-12-24, Phase 5)
+
+Environment: the same machine and browser as Phase 4 (Windows 11, Node 22.19, headless Chromium build 1228 with ANGLE D3D11, NVIDIA GeForce GT 610). The game server ran on the same machine.
+
+**Unit tests:** `npm test` passes all 139 tests in 10 files in about 28 s.
+- `shared/test/net.test.js`, 8 tests:
+  - Inputs and snapshots survive the codec; malformed bytes are refused, not thrown on.
+  - A snapshot carries the receiving player's own kart in full.
+  - A kart restored from its own state drives on identically (under 1 cm apart).
+  - Guest names and room codes.
+- `server/test/inputGate.test.js`, 13 tests:
+  - One input per step, in order, acknowledged; a late one is covered by repeating the last, never its recover.
+  - Late inputs that pile up after a repeat are skipped, one for each repeat; a debt nobody makes up is dropped; a client that keeps its pace loses nothing.
+  - The kart lets go after 20 steps without input.
+  - Repeated numbers are ignored, the queue stays short, a flood is refused and then removed, a normal client is accepted for a long time, and malformed messages lead to removal.
+  - Room codes skip codes already in use.
+- `server/test/room.test.js`, 7 tests against a real server on a free port, with short timings:
+  - Quick Play puts two people in one room, bots fill the other six seats, and each sees the other move.
+  - Private rooms: a code, only the host starts, bots off needs two people, Quick Play never joins one, and a wrong code is refused.
+  - A late joiner takes a bot's seat; someone who leaves mid-match is replaced by a bot.
+  - The match ends with results and a report made by the server, then the next round starts without the old bots.
+  - Malformed input is ignored, and a flooding client is removed (close code 4001).
+  - A dropped connection comes back to the same seat.
+  - Prediction with 150 ms of lag over 5 s: mean error 1.3 cm, 4 corrections in 300 steps.
+- `shared/test/match.test.js`, 3 new tests: final places on a dead heat, real tiebreaks, and a draw is nobody's win.
+
+**Browser tests:** `npm run test:e2e` runs 34 tests: 23 desktop, 7 mobile and 4 online.
+- A full run earlier the same day passed all 34 in about 5.7 minutes.
+- The final run, after the last fixes, took 4.9 minutes: 32 passed and 2 desktop tests failed on graphics driver errors (known issue 4). "Settings are saved and restored after a reload" hit a shader that failed validation; "the canvas follows window resizes" lost the WebGL context. Neither touches online code.
+- Run again on their own, the settings test passed. The resize test lost the context once more, then passed three times in a row.
+- The preset test printed High 33 FPS, Medium 35 and Low 60 in that run.
+
+New in Phase 5 (the `online` project starts its own game server with a 3 s Quick Play wait and 20 s matches):
+
+| Project | Test |
+| --- | --- |
+| online | Quick Play: one click from the title into the lobby (LOBBY timer, ping, player list), bots fill seven seats with BOT tags, and the predicted kart drives and stays on the server's path. |
+| online | Private room: create one with bots off and a new name; a friend in a second browser context joins with the invite link; the host starts; both see each other drive and agree on where the friend is (within 4 m, drawn 100 ms behind); the match ends on time with results and server-made rewards on both screens; the next lobby starts; the friend leaves. |
+| online | A code that does not exist shows the reason on the title. Pasting a whole invite link keeps just the code. |
+| online | With `?lag=150` the kart moves within 250 ms of pressing throttle, with a prediction error under 10 cm. The network then goes offline for 2 s: the Reconnecting banner shows, and the game gets the same seat in the same room back. |
+| mobile | The private room dialog and the online lobby fit a landscape phone; the lobby covers no touch button or HUD panel; Leave match works from the menu. |
+
+Changed in Phase 5:
+- **Title screen fits a landscape phone (mobile):** it now also checks the Online and Private room buttons.
+
+Screenshots inspected during Phase 5, at 1280×720 and in Pixel 7 landscape: the lobby, a Quick Play match, the private room dialog, the host's and the friend's view of a private match, online results, the Reconnecting banner, the phone title, phone private room dialog, phone lobby and phone online menu.
+
+**Prediction in the browser** (`?lag=150`, about 30 FPS on the GT 610): after the fixes below, 3 corrections in the first 136 steps (2.3 s), and an error of 0 at the last check.
+
+**Server:** one eight-kart room steps in about 0.4 ms. The room ticked 60.5 times a second and sent 30 snapshots a second. A snapshot is about 580 bytes (at most 660 in a 40 s match), about 17 KB/s per player, plus about 1.7 KB/s of events.
+
+**Build:** `npm run build` produces 2.10 MB gzipped in total (2.02 MB in Phase 4). The game code chunk is 195 KB, including about 80 KB for the Colyseus client.
+
+### Bugs found and fixed during Phase 5 testing
+
+- **Corrections with uneven frame rates.** In the browser at about 30 FPS, the lag test saw a prediction error of 35 cm, one step of driving. When a packet came late, the server repeated the last input for a step the client never took. The gate now skips as many late inputs as it repeated, and the server reports a player's kart as it was right after their latest input. The error went to 0.
+- **A draw was a win.** A 0–0 private match gave the host Victory, the Champion and Untouchable achievements and 510 coins, because the seat order broke the tie. Drivers level on every tiebreak now share the lower place, and a win needs a point.
+- **The private room dialog was cut off on a phone.** Its Close button was below the screen at 360 px height. The dialog is more compact on short screens.
+- **The room code was missing right after joining.** The first state arrives after the join; the client now waits for it.
+- **An unhandled promise rejection** when a room closed while it was holding a dropped player's seat.
+- **A new round restarted input numbers,** which the server's gate refuses. The numbering now carries on.
+- **A hidden tab kept its kart at full throttle** on the server, which repeated the last input. After 20 steps without input the kart now lets go.
+- **Seat epochs could repeat across rounds.** They now come from one counter per room.
+- **Test fixes:** the reconnection browser test closed the socket with a code the client library treats as final, so it now takes the browser offline like a real drop. The unit prediction test asked for 30 m of driving; with the other test files running beside it the path varies (it can meet a wall), so it asks for 12 m.
 
 ## Test results (2026-12-24, Phase 4)
 
