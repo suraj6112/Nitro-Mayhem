@@ -20,16 +20,25 @@ export class Match {
     this.stats = new Map();
     this.order = [];
     for (const p of participants) {
-      const s = {
-        id: p.id, name: p.name, isBot: !!p.isBot, paint: p.paint,
-        score: 0, eliminations: 0, deaths: 0, assists: 0, damage: 0, driftPoints: 0, streak: 0, bestStreak: 0,
-      };
+      const s = { id: p.id, ...freshStats(p) };
       this.stats.set(p.id, s);
       this.order.push(s);
     }
     // One above the first whole second, so the opening number is announced too.
     this.lastCount = Math.ceil(this.countdown) + 1;
     sim.inputLocked = this.state !== 'playing';
+  }
+
+  /**
+   * Online seats change hands during a match: whoever takes a seat (a person replacing
+   * a bot, or a bot replacing someone who left) starts from zero. `p` null empties the
+   * seat, which leaves the standings.
+   */
+  setParticipant(id, p) {
+    const s = this.stats.get(id);
+    if (!s) return;
+    if (!p) s.active = false;
+    else Object.assign(s, freshStats(p));
   }
 
   get playing() {
@@ -105,7 +114,7 @@ export class Match {
 
   /** Participants sorted by score, then eliminations, then fewest deaths, then damage. */
   standings() {
-    const sorted = [...this.order].sort((a, b) => b.score - a.score
+    const sorted = this.order.filter((s) => s.active).sort((a, b) => b.score - a.score
       || b.eliminations - a.eliminations
       || a.deaths - b.deaths
       || b.damage - a.damage
@@ -123,4 +132,11 @@ export class Match {
     this.results = this.standings();
     this.sim.emit('matchEnd', { results: this.results });
   }
+}
+
+function freshStats(p) {
+  return {
+    name: p.name, isBot: !!p.isBot, paint: p.paint, active: p.active !== false,
+    score: 0, eliminations: 0, deaths: 0, assists: 0, damage: 0, driftPoints: 0, streak: 0, bestStreak: 0,
+  };
 }

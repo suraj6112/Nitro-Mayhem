@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { DEFAULT_VEHICLE_ID, LOADOUT, MS_TO_KMH, getVehicleConfig } from '@nitro/shared';
 import { KEY_HINTS } from '../config/controls.js';
 import { useGameStore } from './store.js';
+import { LobbyPanel, PingChip } from './OnlineUI.jsx';
 import AbilityIcon from './AbilityIcon.jsx';
 import ControlsCard from './ControlsCard.jsx';
 
@@ -115,15 +116,21 @@ function BotTag() {
   return <span className="bot-tag">BOT</span>;
 }
 
-function MatchTimer({ hud }) {
+function MatchTimer({ hud, online }) {
   if (!hud.timed) return null;
   const final = hud.matchState === 'playing' && hud.timeLeft <= 10;
+  const lobby = online && (hud.matchState === 'waiting' || hud.matchState === 'ended');
   return (
     <div className="match-top">
-      <div className={`match-timer ${final ? 'final' : ''}`} aria-label="Time left">{formatTime(hud.timeLeft)}</div>
+      {lobby ? (
+        <div className="match-timer lobby" aria-label="Lobby">{hud.matchState === 'ended' ? 'OVER' : 'LOBBY'}</div>
+      ) : (
+        <div className={`match-timer ${final ? 'final' : ''}`} aria-label="Time left">{formatTime(hud.timeLeft)}</div>
+      )}
       <div className="match-place">
         <span className="place-rank">#{hud.rank}<small>/{hud.players}</small></span>
         <span className="place-score">{hud.score} PTS</span>
+        {online && <PingChip />}
       </div>
     </div>
   );
@@ -336,13 +343,14 @@ export default function Hud({ game }) {
       {combat && <DamageIndicator />}
       <div className="hud-top-left">
         <div className="mode-chip">
-          <span className="mode-name">{info.name.toUpperCase()}{combat ? ` · ${info.difficulty.toUpperCase()}` : ''}</span>
+          <span className="mode-name">{info.name.toUpperCase()}{combat ? ` · ${(info.sub ?? info.difficulty).toUpperCase()}` : ''}</span>
           <span className="mode-arena">NEON CIRCUIT</span>
         </div>
         {combat && <Scoreboard standings={hud.standings} compact={touchMode} />}
         {combat && touchMode && <KillFeed />}
       </div>
-      {combat && <MatchTimer hud={hud} />}
+      {combat && <MatchTimer hud={hud} online={info.online} />}
+      {info.online && <LobbyPanel game={game} />}
       {screen === 'playing' && (
         <button type="button" className="hud-pause" aria-label="Pause" onClick={() => game.pause()}>
           <span /><span />

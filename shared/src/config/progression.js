@@ -1,6 +1,6 @@
 // Progression balance: levels, match rewards, missions and achievements.
 //
-// Only finished Bot Battles earn anything. Every finished match pays for taking part,
+// Only finished matches (Bot Battle or Online Battle) earn anything. Every finished match pays for taking part,
 // so a player who never wins still levels up; takedowns, assists, damage, drifting and a
 // high finish pay more, and harder bots multiply the lot.
 
@@ -47,7 +47,7 @@ export const MATCH_STATS = Object.freeze([
 // Three daily missions are drawn from this pool each day, and three weekly challenges
 // from the weekly pool each week. Progress is the sum of a stat over finished matches.
 export const DAILY_MISSIONS = Object.freeze([
-  { id: 'd-play', stat: 'matches', target: 3, text: 'Play 3 Bot Battles', xp: 120, coins: 50 },
+  { id: 'd-play', stat: 'matches', target: 3, text: 'Play 3 matches', xp: 120, coins: 50 },
   { id: 'd-takedowns', stat: 'eliminations', target: 6, text: 'Get 6 takedowns', xp: 150, coins: 60 },
   { id: 'd-drift', stat: 'driftPoints', target: 4000, text: 'Earn 4,000 drift points', xp: 150, coins: 60 },
   { id: 'd-damage', stat: 'damage', target: 800, text: 'Deal 800 damage', xp: 150, coins: 60 },
@@ -57,15 +57,15 @@ export const DAILY_MISSIONS = Object.freeze([
   { id: 'd-capsules', stat: 'capsules', target: 8, text: 'Collect 8 energy capsules', xp: 120, coins: 50 },
   { id: 'd-assists', stat: 'assists', target: 4, text: 'Get 4 assists', xp: 120, coins: 50 },
   { id: 'd-air', stat: 'bigAirs', target: 3, text: 'Catch big air 3 times', xp: 120, coins: 50 },
-  { id: 'd-win', stat: 'wins', target: 1, text: 'Win a Bot Battle', xp: 200, coins: 90 },
+  { id: 'd-win', stat: 'wins', target: 1, text: 'Win a match', xp: 200, coins: 90 },
   { id: 'd-pods', stat: 'pods', target: 4, text: 'Grab 4 ability pods', xp: 120, coins: 50 },
 ]);
 
 export const WEEKLY_MISSIONS = Object.freeze([
-  { id: 'w-wins', stat: 'wins', target: 5, text: 'Win 5 Bot Battles', xp: 600, coins: 350 },
+  { id: 'w-wins', stat: 'wins', target: 5, text: 'Win 5 matches', xp: 600, coins: 350 },
   { id: 'w-takedowns', stat: 'eliminations', target: 40, text: 'Get 40 takedowns', xp: 500, coins: 300 },
   { id: 'w-drift', stat: 'driftPoints', target: 30000, text: 'Earn 30,000 drift points', xp: 500, coins: 300 },
-  { id: 'w-play', stat: 'matches', target: 15, text: 'Play 15 Bot Battles', xp: 450, coins: 250 },
+  { id: 'w-play', stat: 'matches', target: 15, text: 'Play 15 matches', xp: 450, coins: 250 },
   { id: 'w-hard', stat: 'hardWins', target: 1, text: 'Win a Bot Battle on Hard', xp: 600, coins: 350 },
   { id: 'w-damage', stat: 'damage', target: 6000, text: 'Deal 6,000 damage', xp: 500, coins: 300 },
   { id: 'w-top3', stat: 'top3', target: 8, text: 'Finish in the top 3 eight times', xp: 500, coins: 300 },
@@ -82,7 +82,7 @@ export const MISSIONS_PER_PERIOD = 3;
 //   abilityKinds   how many different abilities the player has ever used
 export const ACHIEVEMENTS = Object.freeze([
   { id: 'first-blood', name: 'First Blood', description: 'Get your first takedown.', source: 'stats.eliminations', target: 1, coins: 50 },
-  { id: 'champion', name: 'Champion', description: 'Win a Bot Battle.', source: 'stats.wins', target: 1, coins: 150 },
+  { id: 'champion', name: 'Champion', description: 'Win a match.', source: 'stats.wins', target: 1, coins: 150 },
   { id: 'hat-trick', name: 'Hat Trick', description: 'Get 3 takedowns in one match.', source: 'records.eliminations', target: 3, coins: 100 },
   { id: 'untouchable', name: 'Untouchable', description: 'Win a match without being wrecked.', source: 'stats.flawlessWins', target: 1, coins: 300 },
   { id: 'hard-boiled', name: 'Hard Boiled', description: 'Win a Bot Battle on Hard.', source: 'stats.hardWins', target: 1, coins: 300, item: 'liquid-chrome' },
@@ -91,10 +91,10 @@ export const ACHIEVEMENTS = Object.freeze([
   { id: 'heavy-hitter', name: 'Heavy Hitter', description: 'Deal 1,000 damage in one match.', source: 'records.damage', target: 1000, coins: 200 },
   { id: 'full-arsenal', name: 'Full Arsenal', description: 'Use every one of the 8 abilities.', source: 'abilityKinds', target: 8, coins: 200 },
   { id: 'frequent-flyer', name: 'Frequent Flyer', description: 'Catch big air 25 times.', source: 'stats.bigAirs', target: 25, coins: 150 },
-  { id: 'ten-wins', name: 'Ten-Time Champ', description: 'Win 10 Bot Battles.', source: 'stats.wins', target: 10, coins: 400, item: 'gold-rush' },
+  { id: 'ten-wins', name: 'Ten-Time Champ', description: 'Win 10 matches.', source: 'stats.wins', target: 10, coins: 400, item: 'gold-rush' },
   { id: 'podium-regular', name: 'Podium Regular', description: 'Finish in the top 3 twenty times.', source: 'stats.top3', target: 20, coins: 300 },
-  { id: 'veteran', name: 'Veteran', description: 'Play 25 Bot Battles.', source: 'stats.matches', target: 25, coins: 250 },
-  { id: 'arena-legend', name: 'Arena Legend', description: 'Play 100 Bot Battles.', source: 'stats.matches', target: 100, coins: 800, item: 'backflip' },
+  { id: 'veteran', name: 'Veteran', description: 'Play 25 matches.', source: 'stats.matches', target: 25, coins: 250 },
+  { id: 'arena-legend', name: 'Arena Legend', description: 'Play 100 matches.', source: 'stats.matches', target: 100, coins: 800, item: 'backflip' },
   { id: 'wrecking-crew', name: 'Wrecking Crew', description: 'Get 100 takedowns.', source: 'stats.eliminations', target: 100, coins: 400 },
   { id: 'rising-star', name: 'Rising Star', description: 'Reach level 10.', source: 'level', target: 10, coins: 300 },
   { id: 'superstar', name: 'Superstar', description: 'Reach level 25.', source: 'level', target: 25, coins: 1000 },

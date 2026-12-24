@@ -44,6 +44,9 @@ export const EMPTY_HUD = Object.freeze({
   players: 0,
 });
 
+/** Online room as the UI sees it (null when not in a room). */
+export const NO_ONLINE = null;
+
 const FRESH_MATCH = {
   feed: [],
   results: null,
@@ -71,6 +74,12 @@ export const useGameStore = create((set, get) => ({
   fps: 0,
   touchMode: isTouchDevice(),
   showHelp: true,
+  // The online room: status, code, seats, phase and timer, ping. Null offline.
+  online: NO_ONLINE,
+  // Why the last attempt to join or create a room failed (shown on the title screen).
+  onlineError: null,
+  // A room code from a shared link (?room=CODE), waiting for the player to join.
+  inviteCode: null,
   ...FRESH_MATCH,
 
   setScreen: (screen) => set({ screen }),
@@ -82,6 +91,9 @@ export const useGameStore = create((set, get) => ({
   setFps: (fps) => set({ fps }),
   setTouchMode: (touchMode) => set({ touchMode }),
   setShowHelp: (showHelp) => set({ showHelp }),
+  setOnline: (online) => set({ online }),
+  setOnlineError: (onlineError) => set({ onlineError }),
+  setInviteCode: (inviteCode) => set({ inviteCode }),
 
   /** A new session started: forget everything about the last match. */
   setMatchInfo: (matchInfo) => set({ matchInfo, toasts: [], ...FRESH_MATCH }),

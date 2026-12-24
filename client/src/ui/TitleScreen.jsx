@@ -4,6 +4,7 @@ import { useGameStore } from './store.js';
 import ControlsCard from './ControlsCard.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
 import { ProfileChip } from './progression.jsx';
+import { PrivateRoomDialog } from './OnlineUI.jsx';
 
 const DIFFICULTY_LABEL = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 const battle = MATCH_MODES.botBattle;
@@ -40,6 +41,19 @@ export default function TitleScreen({ game }) {
     setSettingsOpen(false);
     settingsButton.current?.focus();
   };
+  // An invite link (?room=CODE) opens the private room dialog with the code filled in.
+  const invite = useGameStore((s) => s.inviteCode);
+  const [roomOpen, setRoomOpen] = useState(false);
+  const roomButton = useRef(null);
+  const showRoom = roomOpen || !!invite;
+  const closeRoom = () => {
+    setRoomOpen(false);
+    useGameStore.getState().setInviteCode(null);
+    useGameStore.getState().setOnlineError(null);
+    roomButton.current?.focus();
+  };
+  const playerName = useGameStore((s) => s.settings.playerName);
+  const onlineError = useGameStore((s) => s.onlineError);
   const difficulty = useGameStore((s) => s.settings.botDifficulty);
   const update = useGameStore((s) => s.updateSettings);
   const busy = useGameStore((s) => s.busy);
@@ -57,33 +71,58 @@ export default function TitleScreen({ game }) {
       </div>
 
       <div className="title-menu">
-        <button
-          type="button"
-          className="btn btn-primary btn-play"
-          autoFocus
-          disabled={busy}
-          onClick={() => game.startBotBattle(difficulty)}
-        >
-          <span className="btn-label">{busy ? 'Loading…' : 'Play'}</span>
-          <span className="btn-sub">
-            Bot Battle · {battle.bots} bots · {battle.duration / 60} min · {DIFFICULTY_LABEL[difficulty]}
-          </span>
-        </button>
-        <div className="setting-row difficulty-row">
-          <span className="setting-label">Bots</span>
-          <div className="segmented" role="radiogroup" aria-label="Bot difficulty">
-            {BOT_DIFFICULTY_IDS.map((id) => (
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={difficulty === id}
-                className={difficulty === id ? 'active' : ''}
-                onClick={() => update({ botDifficulty: id })}
-              >
-                {DIFFICULTY_LABEL[id] ?? id}
-              </button>
-            ))}
+        {/* Two modes side by side, each with its option underneath. */}
+        <div className="mode-grid">
+          <button
+            type="button"
+            className="btn btn-primary btn-play"
+            autoFocus
+            disabled={busy}
+            onClick={() => game.startBotBattle(difficulty)}
+          >
+            <span className="btn-label">{busy ? 'Loading…' : 'Play'}</span>
+            <span className="btn-sub">
+              Bot Battle · {battle.bots} bots · {battle.duration / 60} min · {DIFFICULTY_LABEL[difficulty]}
+            </span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-play btn-online"
+            disabled={busy}
+            onClick={() => game.startOnline('quick')}
+          >
+            <span className="btn-label">Online</span>
+            <span className="btn-sub">Quick Play · as {playerName}</span>
+          </button>
+          <div className="setting-row difficulty-row">
+            <span className="setting-label">Bots</span>
+            <div className="segmented" role="radiogroup" aria-label="Bot difficulty">
+              {BOT_DIFFICULTY_IDS.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={difficulty === id}
+                  className={difficulty === id ? 'active' : ''}
+                  onClick={() => update({ botDifficulty: id })}
+                >
+                  {DIFFICULTY_LABEL[id] ?? id}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="online-row">
+            <button
+              type="button"
+              className={`btn btn-ghost btn-small ${showRoom ? 'active' : ''}`}
+              ref={roomButton}
+              disabled={busy}
+              aria-expanded={showRoom}
+              onClick={() => setRoomOpen(true)}
+            >
+              <span>Private room</span>
+            </button>
+            {onlineError && !showRoom && <span className="online-error title-online-error" role="alert">{onlineError}</span>}
           </div>
         </div>
         <div className="title-row">
@@ -112,12 +151,13 @@ export default function TitleScreen({ game }) {
         <ControlsCard />
         <div className="title-side">
           <div className="drag-hint" aria-hidden="true">Drag to look around</div>
-          <div className="build-tag">Phase 4 · Progression</div>
+          <div className="build-tag">Phase 5 · Online</div>
         </div>
       </div>
 
       {/* Last, so it paints over the animated footer. */}
       {settingsOpen && <TitleSettings onClose={closeSettings} />}
+      {showRoom && !settingsOpen && <PrivateRoomDialog game={game} onClose={closeRoom} />}
     </div>
   );
 }

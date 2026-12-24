@@ -120,11 +120,18 @@ function awardsFor(standings) {
   return out;
 }
 
+/** Online the room moves on by itself: say when. */
+function NextLobby() {
+  const left = useGameStore((s) => (s.online?.phase === 'ended' ? s.online.timeLeft : -1));
+  if (left < 0) return null;
+  return <span className="results-next" role="status">Next lobby in {Math.max(0, Math.ceil(left))}s</span>;
+}
+
 export default function ResultsScreen({ game }) {
   const results = useGameStore((s) => s.results);
   const busy = useGameStore((s) => s.busy);
   if (!results) return null;
-  const { standings, difficulty, rewards } = results;
+  const { standings, difficulty, rewards, online } = results;
   const me = standings.find((r) => r.isPlayer);
   const won = me?.rank === 1;
   const podium = PODIUM_ORDER.map((i) => standings[i]).filter(Boolean);
@@ -137,7 +144,7 @@ export default function ResultsScreen({ game }) {
           {me && (
             <div className={`results-place ${won ? 'won' : ''}`}>
               <span className="place-big">{ORDINAL(me.rank)}</span>
-              <span className="place-sub">of {standings.length} · Bot Battle · {difficulty}</span>
+              <span className="place-sub">of {standings.length} · {online ? 'Online Battle' : `Bot Battle · ${difficulty}`}</span>
             </div>
           )}
         </div>
@@ -210,14 +217,26 @@ export default function ResultsScreen({ game }) {
           </div>
           </div>
         </div>
-        <div className="results-actions">
-          <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => game.playAgain()}>
-            <span>{busy ? 'Loading…' : 'Play again'}</span>
-          </button>
-          <button type="button" className="btn btn-secondary" data-sound="back" disabled={busy} onClick={() => game.quitToTitle()}>
-            <span>Main menu</span>
-          </button>
-        </div>
+        {online ? (
+          <div className="results-actions">
+            <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => game.dismissResults()}>
+              <span>Back to the arena</span>
+            </button>
+            <button type="button" className="btn btn-secondary" data-sound="back" disabled={busy} onClick={() => game.quitToTitle()}>
+              <span>Leave room</span>
+            </button>
+            <NextLobby />
+          </div>
+        ) : (
+          <div className="results-actions">
+            <button type="button" className="btn btn-primary" autoFocus disabled={busy} onClick={() => game.playAgain()}>
+              <span>{busy ? 'Loading…' : 'Play again'}</span>
+            </button>
+            <button type="button" className="btn btn-secondary" data-sound="back" disabled={busy} onClick={() => game.quitToTitle()}>
+              <span>Main menu</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

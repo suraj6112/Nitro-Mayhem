@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Simulation rules and game data shared by the client and the future server",
+  "description": "Simulation rules and game data shared by the client and the game server",
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js"

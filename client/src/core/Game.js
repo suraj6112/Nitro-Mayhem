@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import {
-  ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
-  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, levelInfo, math, sanitizeProfile,
+  ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MSG, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
+  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, isRoomCode, levelInfo, loadRapier, math,
+  normalizeRoomCode, readSnapshot, sanitizeProfile,
 } from '@nitro/shared';
 import { ArenaView } from '../arenas/ArenaView.js';
 import { GameAudio } from '../audio/GameAudio.js';
@@ -19,10 +20,17 @@ import { Minimap } from '../ui/Minimap.js';
 import { WorldLabels } from '../ui/WorldLabels.js';
 import { useGameStore } from '../ui/store.js';
 import { KartView } from '../vehicles/KartView.js';
+import { NetClient, describeNetError } from '../networking/NetClient.js';
+import { NetSession } from '../networking/NetSession.js';
 import { FixedLoop } from './FixedLoop.js';
 import { enterPlayMode } from './screenMode.js';
 
 const HUD_INTERVAL = 1 / 20;
+const ONLINE_INTERVAL = 1 / 5;
+const FIRST_SNAPSHOT_TIMEOUT = 8000;
+const CLOSE_REASON = {
+  4001: 'The server removed this connection: it sent too many or broken messages.',
+};
 const MINIMAP_INTERVAL = 1 / 12;
 // Seconds the FINISH banner shows before the results screen.
 const RESULTS_DELAY = 2.6;
@@ -67,6 +75,7 @@ export class Game {
     this.helpTimer = 0;
     this.restoreTimer = 0;
     this.resultsTimer = 0;
+    this.resultsDue = false;
     this.deniedTimer = 0;
     this.camDir = new THREE.Vector3();
     this.paintOf = (id) => this.views.get(id)?.participant.paint ?? '#ffffff';
@@ -74,6 +83,21 @@ export class Game {
     this.audio = new GameAudio();
     // How long to wait for the browser to restore a lost WebGL context before giving up.
     this.restoreTimeoutMs = 10_000;
+    // Online: the room connection, a snapshot of the next round, and its early events.
+    this.net = null;
+    this.nextRound = null;
+    this.nextEvents = [];
+    this.onlineTimer = 0;
+    const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+    // ?lag=ms adds a simulated round trip to the connection (for testing).
+    this.netLag = Math.min(1000, Math.max(0, Number(params.get('lag')) || 0));
+    const invite = normalizeRoomCode(params.get('room'));
+    this.inviteCode = isRoomCode(invite) ? invite : null;
+  }
+
+  /** True while in an online room. */
+  get online() {
+    return !!this.session?.online;
   }
 
   get sim() {
@@ -140,6 +164,8 @@ export class Game {
     this.loop.start();
     store.setLoading(1);
     store.setScreen('title');
+    // A friend's invite link opens the private room dialog with the code filled in.
+    if (this.inviteCode) store.setInviteCode(this.inviteCode);
   }
 
   /** The GPU dropped the WebGL context: stop drawing, pause, and wait for the browser to restore it. */
@@ -209,11 +235,14 @@ export class Game {
     this.effects.clear();
     this.confetti.clear();
     this.resultsTimer = 0;
+    this.resultsDue = false;
     this.store.getState().setMatchInfo({
       mode: session.mode.id,
       name: session.mode.name,
       difficulty: session.difficulty,
       combat,
+      online: !!session.online,
+      sub: session.online ? (this.net?.state?.isPrivate ? 'Private room' : 'Quick Play') : session.difficulty,
     });
   }
 
@@ -315,11 +344,13 @@ export class Game {
   }
 
   restart() {
+    if (this.online) return Promise.resolve();
     if (this.session?.mode.id === 'botBattle') return this.startBotBattle(this.session.difficulty);
     return this.startFreeDrive();
   }
 
   playAgain() {
+    if (this.online) return Promise.resolve();
     return this.startBotBattle(this.session?.difficulty ?? this.store.getState().settings.botDifficulty);
   }
 
@@ -339,9 +370,174 @@ export class Game {
       return Promise.resolve();
     }
     return this.runPending(async () => {
+      await this.leaveRoom();
       await this.loadSession('freeDrive');
       toTitle();
     });
+  }
+
+  // ---------------------------------------------------------------- online
+
+  /**
+   * Into an online room in one click: Quick Play (`kind` 'quick'), a new private room
+   * ('create', with or without bots) or a friend's private room ('join', by code).
+   * A failure leaves the player on the title screen with the reason.
+   */
+  startOnline(kind = 'quick', { code = '', bots = true } = {}) {
+    enterPlayMode();
+    this.store.getState().setOnlineError(null);
+    return this.runPending(async () => {
+      await this.leaveRoom();
+      const ui = this.store.getState();
+      const profile = { name: ui.settings.playerName, look: ui.profile.equipped };
+      const net = new NetClient({ lag: this.netLag });
+      this.net = net;
+      ui.setOnline({ status: 'connecting', kind });
+      try {
+        this.rapier = await loadRapier();
+        if (kind === 'create') await net.createPrivate(profile, bots);
+        else if (kind === 'join') await net.joinPrivate(normalizeRoomCode(code), profile);
+        else await net.quickPlay(profile);
+        const snap = await this.firstSnapshot(net);
+        this.wireNet(net);
+        this.swapSession(new NetSession({ R: this.rapier, arena: NEON_CIRCUIT, net, snap }));
+      } catch (err) {
+        console.warn(err);
+        if (this.net === net) this.net = null;
+        await net.leave();
+        this.store.getState().setOnline(null);
+        this.store.getState().setOnlineError(describeNetError(err));
+        return;
+      }
+      this.store.getState().setInviteCode(null);
+      this.updateOnline();
+      this.enterPlay();
+    });
+  }
+
+  /** The first snapshot after joining: it says which seat is ours. */
+  firstSnapshot(net) {
+    return new Promise((resolve, reject) => {
+      const read = (bytes) => readSnapshot(bytes, NEON_CIRCUIT);
+      if (net.lastSnapshot) {
+        const snap = read(net.lastSnapshot);
+        if (snap) return resolve(snap);
+      }
+      const timer = setTimeout(() => reject(new Error('The game server did not answer.')), FIRST_SNAPSHOT_TIMEOUT);
+      net.on('snapshot', (bytes) => {
+        const snap = read(bytes);
+        if (!snap) return;
+        clearTimeout(timer);
+        net.on('snapshot', null);
+        resolve(snap);
+      });
+    });
+  }
+
+  wireNet(net) {
+    net.on('snapshot', (bytes) => {
+      if (this.net !== net) return;
+      const snap = readSnapshot(bytes, NEON_CIRCUIT);
+      if (!snap) return;
+      const s = this.session;
+      if (s?.online && !this.nextRound && snap.round === s.round && snap.ownSlot === s.slot) s.receive(snap);
+      else this.nextRound = snap;
+    });
+    net.on('events', (list) => {
+      if (this.net !== net) return;
+      if (this.nextRound) this.nextEvents.push(...list);
+      else if (this.session?.online) this.session.receiveEvents(list);
+    });
+    net.on('report', (msg) => {
+      if (this.net === net && this.session?.online) this.session.receiveReport(msg);
+    });
+    net.on('notice', (msg) => {
+      if (this.net === net && msg?.text) this.store.getState().pushToast({ text: String(msg.text).slice(0, 120), tone: 'orange', size: 'sm', duration: 3200 });
+    });
+    net.on('status', () => {
+      if (this.net === net) this.updateOnline();
+    });
+  }
+
+  /** The room moved on to its next match (or our seat changed): a fresh session for it. */
+  beginNextRound() {
+    const snap = this.nextRound;
+    this.nextRound = null;
+    const old = this.session;
+    const session = new NetSession({ R: this.rapier, arena: NEON_CIRCUIT, net: this.net, snap, seq: old?.online ? old.seq : 0 });
+    if (this.nextEvents.length) session.receiveEvents(this.nextEvents);
+    this.nextEvents = [];
+    this.swapSession(session);
+    const screen = this.store.getState().screen;
+    if (screen === 'results' || screen === 'playing') this.enterPlay();
+    else this.camera.snap(this.kartView, this.player);
+  }
+
+  /** Seats that changed hands get a kart in the new occupant's colours and nameplates. */
+  syncSeatViews() {
+    const changed = this.session.takeSeatChanges();
+    if (changed.length === 0) return;
+    for (const i of changed) {
+      const entry = this.kartList[i];
+      if (!entry) continue;
+      entry.view.dispose();
+      entry.view = this.createKartView(entry.vehicle, entry.participant);
+    }
+    this.labels.setParticipants(this.session.participants, PLAYER_ID);
+  }
+
+  async leaveRoom() {
+    const net = this.net;
+    this.net = null;
+    this.nextRound = null;
+    this.nextEvents = [];
+    this.store.getState().setOnline(null);
+    if (net) await net.leave();
+  }
+
+  /** The host of a private room starts the match. */
+  startRoomMatch() {
+    this.net?.send(MSG.start);
+  }
+
+  /** Online results: back to the arena while the room gets the next match ready. */
+  dismissResults() {
+    if (!this.online || this.store.getState().screen !== 'results') return;
+    this.enterPlay();
+  }
+
+  /** The invite link for a private room. */
+  inviteLink() {
+    const code = this.net?.roomCode;
+    if (!code) return '';
+    return `${location.origin}${location.pathname}?room=${code}`;
+  }
+
+  onlineState() {
+    const net = this.net;
+    const s = this.session;
+    const st = net?.state;
+    const seats = s?.online ? s.participants.filter((p) => p.kind !== 'empty') : [];
+    return {
+      status: net?.status ?? 'closed',
+      closeReason: CLOSE_REASON[net?.closeCode] ?? null,
+      code: st?.code || '',
+      isPrivate: !!st?.isPrivate,
+      botsEnabled: st ? !!st.botsEnabled : true,
+      autoStart: !!st?.autoStart,
+      isHost: s?.online ? st?.hostSeat === s.slot : false,
+      phase: s?.online ? s.phase : 'waiting',
+      timeLeft: s?.online ? Math.round(s.timeLeftInPhase * 10) / 10 : -1,
+      round: s?.online ? s.round : 0,
+      ping: Math.round(net?.rtt ?? 0),
+      humans: seats.filter((p) => p.kind === 'human').length,
+      players: seats.map((p) => ({ id: p.id, name: p.name, isBot: p.isBot, connected: p.connected, me: p.id === PLAYER_ID, paint: p.paint })),
+    };
+  }
+
+  updateOnline() {
+    if (!this.net) return;
+    this.store.getState().setOnline(this.onlineState());
   }
 
   // ------------------------------------------------------------ menus
@@ -385,12 +581,15 @@ export class Game {
   // ------------------------------------------------------------ simulation
 
   step() {
+    if (this.nextRound && this.session?.online) this.beginNextRound();
     const session = this.session;
     if (!session) return;
     const screen = this.store.getState().screen;
-    if (screen === 'paused') return;
+    // An online match does not stop for the menu: the kart just lets go of the controls.
+    if (screen === 'paused' && !session.online) return;
     const input = screen === 'playing' ? this.input.sample(this.driverInput) : this.idleInput;
     session.step(input);
+    if (session.online) this.syncSeatViews();
     const events = session.sim.events;
     for (let i = 0; i < events.length; i++) this.handleEvent(events[i]);
   }
@@ -620,7 +819,9 @@ export class Game {
     // XP, coins, missions and achievements: the profile is saved as soon as the match ends.
     const report = this.session.report();
     const rewards = report ? ui.recordMatch(report) : null;
-    ui.setResults({ standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name, rewards });
+    ui.setResults({
+      standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name, rewards, online: this.online,
+    });
     ui.setDeath(null);
     ui.showBanner({ text: 'FINISH', tone: 'orange', size: 'xl', duration: RESULTS_DELAY * 1000 });
     this.resultsTimer = RESULTS_DELAY;
@@ -654,7 +855,8 @@ export class Game {
       else if (ui.screen === 'paused') this.resume();
     }
     if (this.input.consumePressed('mute')) ui.updateSettings({ muted: !ui.settings.muted });
-    const paused = ui.screen === 'paused';
+    // Offline the menu freezes the world; online it keeps moving underneath.
+    const paused = ui.screen === 'paused' && !this.online;
     const dt = paused ? 0 : frameDt;
     this.deniedTimer -= dt;
     if (ui.screen === 'garage') {
@@ -690,10 +892,22 @@ export class Game {
 
     if (this.resultsTimer > 0 && !paused) {
       this.resultsTimer -= frameDt;
-      if (this.resultsTimer <= 0 && ui.screen === 'playing') this.showResults();
+      // Online the timer also runs behind the menu; the results wait until it closes.
+      if (this.resultsTimer <= 0) this.resultsDue = true;
+    }
+    if (this.resultsDue && ui.screen === 'playing') {
+      this.resultsDue = false;
+      this.showResults();
     }
 
     this.countFps(frameDt);
+    if (this.net) {
+      this.onlineTimer += frameDt;
+      if (this.onlineTimer >= ONLINE_INTERVAL) {
+        this.onlineTimer = 0;
+        this.updateOnline();
+      }
+    }
     if (ui.screen !== 'playing') return;
     this.hudTimer += frameDt;
     if (this.hudTimer >= HUD_INTERVAL) {
@@ -877,6 +1091,8 @@ export class Game {
       profile: this.profileTelemetry(),
       garage: this.garage.telemetry(),
       playerLook: this.views.get(PLAYER_ID)?.view.model.look ?? null,
+      online: this.online ? { ...this.session.netTelemetry(), room: this.onlineState(), roomId: this.net?.room?.roomId ?? null } : null,
+      onlineError: this.store.getState().onlineError,
       victory: this.kartList.filter((k) => k.view.victory).map((k) => ({ id: k.vehicle.id, style: k.view.victory.style })),
     };
   }
@@ -934,6 +1150,7 @@ export class Game {
       },
       /** No bots are sent after the player (the match director stands down). */
       calmBots() {
+        if (game.online) return;
         game.session.pressure = 0;
         for (const b of game.session.brains) b.focus = null;
       },

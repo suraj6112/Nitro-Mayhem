@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@colyseus/sdk": "^0.18.10",
     "@nitro/shared": "*",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

@@ -264,9 +264,12 @@ export class AbilitySystem {
     const last = v.trailLast;
     // A big jump between drops (teleport, respawn) starts a new trail instead of a long segment.
     if (last && M.distSqXZ(last, point) < 36 && Math.abs(last.y - point.y) < 2.5) {
-      this.trails.push({
+      const seg = {
         id: this.nextId++, ownerId: v.id, ax: last.x, ay: last.y, az: last.z, bx: point.x, by: point.y, bz: point.z, age: 0,
-      });
+      };
+      this.trails.push(seg);
+      // Online, clients draw trails from this event (the server owns the hits).
+      this.sim.emit('trailSegment', { ...seg });
     }
     v.trailLast = point;
   }

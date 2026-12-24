@@ -9,6 +9,7 @@ import ResultsScreen from './ResultsScreen.jsx';
 import MobileGate from './MobileGate.jsx';
 import GarageScreen from './GarageScreen.jsx';
 import ChallengesScreen from './ChallengesScreen.jsx';
+import { ConnectionOverlay } from './OnlineUI.jsx';
 
 // One tip shows while the game loads, worded for the controls the device has.
 const TIPS = {
@@ -163,6 +164,7 @@ export default function App({ game }) {
       {screen === 'playing' && touchMode && <TouchControls game={game} />}
       {screen === 'paused' && <PauseMenu game={game} />}
       {screen === 'results' && <ResultsScreen game={game} />}
+      {(inGame || screen === 'results') && <ConnectionOverlay game={game} />}
       <FpsCounter />
       {graphicsLost && screen !== 'error' && <GraphicsLostOverlay />}
       <MobileGate game={game} />

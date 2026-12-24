@@ -33,3 +33,12 @@ export {
   PROFILE_VERSION, achievementValue, applyMatch, checkAchievements, createProfile, dayKey, drawMissions, equip, isOwned,
   matchRewards, missionDef, ownedCount, periodEnds, profileLevel, purchase, refreshMissions, sanitizeProfile, weekKey,
 } from './progression/profile.js';
+export {
+  NET, MSG, PHASES, PHASE, ONLINE_MODE, SLOT_IDS, isRoomCode, normalizeRoomCode, randomRoomCode,
+} from './net/protocol.js';
+export { ByteReader, ByteWriter } from './net/binary.js';
+export {
+  FX_TIMERS, NO_SLOT, applyOwnState, applyStatus, decodeInputs, encodeInputs, personalizeSnapshot, quantizeInput,
+  readSnapshot, writeOwnState, writeSnapshot,
+} from './net/codec.js';
+export { NAME_ADJECTIVES, NAME_NOUNS, isGuestName, randomGuestName } from './net/names.js';

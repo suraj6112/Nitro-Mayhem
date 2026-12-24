@@ -149,6 +149,9 @@ export class KartView {
       math.lerp(v.prevPos.y, v.currPos.y, alpha),
       math.lerp(v.prevPos.z, v.currPos.z, alpha),
     );
+    // Online, a server correction of the player's kart slides out over a few frames.
+    const off = v.renderOffset;
+    if (off) this.root.position.set(this.root.position.x + off.x, this.root.position.y + off.y, this.root.position.z + off.z);
     this.prevQuat.set(v.prevRot.x, v.prevRot.y, v.prevRot.z, v.prevRot.w);
     this.currQuat.set(v.currRot.x, v.currRot.y, v.currRot.z, v.currRot.w);
     this.root.quaternion.slerpQuaternions(this.prevQuat, this.currQuat, alpha);

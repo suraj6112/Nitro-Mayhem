@@ -69,6 +69,38 @@ export class Simulation {
     return this.vehicleMap.get(id) ?? null;
   }
 
+  /**
+   * Takes a kart out of play (an empty seat online): its body leaves the world and no
+   * system sees it until activateVehicle brings it back. vehicleById still finds it.
+   */
+  deactivateVehicle(v) {
+    const i = this.vehicles.indexOf(v);
+    if (i < 0) return;
+    v.disable();
+    v.health = 0;
+    this.vehicles.splice(i, 1);
+    this.abilities.trails = this.abilities.trails.filter((s) => s.ownerId !== v.id);
+  }
+
+  /** Puts a kart taken out by deactivateVehicle back in play at a spawn point, fresh. */
+  activateVehicle(v, spawn) {
+    if (this.vehicles.includes(v)) return;
+    this.vehicles.push(v);
+    v.revive(spawn);
+    v.resetState();
+    v.teleported = true;
+    v.resetCombat();
+    this.abilities.initVehicle(v);
+    const rec = this.combat.record(v);
+    rec.damageBy.clear();
+    rec.lastHitBy = null;
+    rec.lastHitTime = -Infinity;
+  }
+
+  isActive(v) {
+    return this.vehicles.includes(v);
+  }
+
   onVehicleFell(vehicle) {
     this.combat.fellOut(vehicle);
   }

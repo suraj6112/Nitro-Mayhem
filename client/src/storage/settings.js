@@ -1,4 +1,4 @@
-import { BOT_DIFFICULTY_IDS, DEFAULT_BOT_DIFFICULTY } from '@nitro/shared';
+import { BOT_DIFFICULTY_IDS, DEFAULT_BOT_DIFFICULTY, isGuestName, randomGuestName } from '@nitro/shared';
 import { GRAPHICS_PRESETS, detectDefaultPreset } from '../config/graphics.js';
 
 const STORAGE_KEY = 'nitro-mayhem:settings:v1';
@@ -12,6 +12,8 @@ export function defaultSettings() {
     musicVolume: 0.6,
     sfxVolume: 0.8,
     muted: false,
+    // The name other players see online: generated, never typed (see names.js).
+    playerName: randomGuestName(),
   };
 }
 
@@ -22,7 +24,7 @@ export function loadSettings() {
   const defaults = defaultSettings();
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    return {
+    const settings = {
       graphics: GRAPHICS_PRESETS[raw.graphics] ? raw.graphics : defaults.graphics,
       cameraShake: typeof raw.cameraShake === 'boolean' ? raw.cameraShake : defaults.cameraShake,
       showFps: typeof raw.showFps === 'boolean' ? raw.showFps : defaults.showFps,
@@ -30,7 +32,11 @@ export function loadSettings() {
       musicVolume: volume(raw.musicVolume, defaults.musicVolume),
       sfxVolume: volume(raw.sfxVolume, defaults.sfxVolume),
       muted: typeof raw.muted === 'boolean' ? raw.muted : defaults.muted,
+      playerName: isGuestName(raw.playerName) ? raw.playerName : defaults.playerName,
     };
+    // A new player keeps the name they were given.
+    if (settings.playerName !== raw.playerName) saveSettings(settings);
+    return settings;
   } catch {
     return defaults;
   }
