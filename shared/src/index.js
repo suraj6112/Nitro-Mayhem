@@ -4,10 +4,15 @@ export {
   VEHICLES, VEHICLE_IDS, VEHICLE_LIST, VEHICLE_STATS, DEFAULT_VEHICLE_ID, getVehicleConfig, sanitizeVehicleId, vehicleRatings,
 } from './config/vehicles.js';
 export { NEON_CIRCUIT } from './config/arenas/neonCircuit.js';
+export { VOLCANO_CORE } from './config/arenas/volcanoCore.js';
+export { ARENAS, ARENA_IDS, ARENA_LIST, DEFAULT_ARENA_ID, getArena, sanitizeArenaId } from './config/arenas/index.js';
 export { createInput, sanitizeInput } from './vehicle/input.js';
 export { VehicleSim } from './vehicle/VehicleSim.js';
 export { Simulation } from './sim/Simulation.js';
-export { ArenaPhysics, moverPose, barrierBlockLayout, wedgePoints } from './physics/ArenaPhysics.js';
+export {
+  ArenaPhysics, TILE_STATES, barrierBlockLayout, liftState, moverPose, tileOffset, wedgePoints,
+} from './physics/ArenaPhysics.js';
+export { ArenaHazards, lavaZoneAt, ventState } from './physics/ArenaHazards.js';
 export { loadRapier } from './physics/rapier.js';
 export { COMBAT } from './config/combat.js';
 export { ABILITIES, ABILITY_IDS, LOADOUT, getAbility } from './config/abilities.js';

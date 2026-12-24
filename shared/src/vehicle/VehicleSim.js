@@ -1,6 +1,6 @@
 import {
   SIM_DT, WORLD_UP, LOCAL_FORWARD, LOCAL_RIGHT, LOCAL_UP, GROUP, interactionGroups, WHEEL_RAY_GROUPS,
-  PHASED_WHEEL_RAY_GROUPS,
+  PHASED_WHEEL_RAY_GROUPS, PHASED_BODY_FILTER,
 } from '../constants.js';
 import * as M from '../math.js';
 import { COMBAT } from '../config/combat.js';
@@ -44,6 +44,8 @@ export class VehicleSim {
     this.spawn = spawn;
     this.input = createInput();
     this.mass = cfg.chassis.mass;
+    // Down in the lava this step (set by the arena's hazards).
+    this.inLava = false;
 
     const R = sim.R;
     this.body = sim.world.createRigidBody(
@@ -108,7 +110,7 @@ export class VehicleSim {
         .setFrictionCombineRule(R.CoefficientCombineRule.Min)
         .setRestitution(ch.restitution)
         .setRestitutionCombineRule(R.CoefficientCombineRule.Max)
-        .setCollisionGroups(this.phased ? interactionGroups(GROUP.PHASED, GROUP.STATIC) : interactionGroups(GROUP.VEHICLE))
+        .setCollisionGroups(this.phased ? interactionGroups(GROUP.PHASED, PHASED_BODY_FILTER) : interactionGroups(GROUP.VEHICLE))
         .setActiveEvents(R.ActiveEvents.CONTACT_FORCE_EVENTS)
         .setContactForceEventThreshold((m * 1.5) / SIM_DT),
       body,
@@ -167,7 +169,7 @@ export class VehicleSim {
   setPhased(on) {
     if (this.phased === on) return;
     this.phased = on;
-    this.collider.setCollisionGroups(on ? interactionGroups(GROUP.PHASED, GROUP.STATIC) : interactionGroups(GROUP.VEHICLE));
+    this.collider.setCollisionGroups(on ? interactionGroups(GROUP.PHASED, PHASED_BODY_FILTER) : interactionGroups(GROUP.VEHICLE));
     this.wheelRayGroups = on ? PHASED_WHEEL_RAY_GROUPS : WHEEL_RAY_GROUPS;
   }
 

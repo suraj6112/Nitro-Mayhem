@@ -2,6 +2,7 @@ import { GRAVITY, SIM_DT, CAMERA_RAY_GROUPS } from '../constants.js';
 import { getVehicleConfig } from '../config/vehicles.js';
 import { seededRandom } from '../math.js';
 import { ArenaPhysics } from '../physics/ArenaPhysics.js';
+import { ArenaHazards } from '../physics/ArenaHazards.js';
 import { loadRapier } from '../physics/rapier.js';
 import { VehicleSim } from '../vehicle/VehicleSim.js';
 import { CombatSystem } from '../combat/CombatSystem.js';
@@ -41,6 +42,7 @@ export class Simulation {
     this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.rayNormal = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.arenaPhysics = new ArenaPhysics(this, arena);
+    this.hazards = new ArenaHazards(this, arena);
     // One step before any kart exists puts the arena into the broad phase, so ray
     // queries (bot navigation) work immediately. Barrier blocks sleep and movers hold
     // their time-zero pose, so nothing moves.
@@ -131,6 +133,7 @@ export class Simulation {
     this.pickups.postStep();
     this.combat.postStep(dt);
     this.arenaPhysics.postStep(this.time);
+    if (this.hazards.active) this.hazards.postStep(dt);
   }
 
   onContactForce(e) {

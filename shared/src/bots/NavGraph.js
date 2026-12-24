@@ -7,18 +7,26 @@ const BLOCKING_GROUPS = interactionGroups(ALL_GROUPS, GROUP.STATIC | GROUP.PROP)
 const DOWN = Object.freeze({ x: 0, y: -1, z: 0 });
 const RAY_HEIGHT = 0.7;
 const CLEARANCE_DIRS = 8;
+// Ground checks along a link: a sample every GROUND_STEP metres must find the floor
+// within GROUND_TOLERANCE of the link's level (no lava, holes or steps in between).
+const GROUND_STEP = 2;
+const GROUND_TOLERANCE = 0.35;
+const LINK_LANE = 1.8;
 
 /**
  * Navigation graph for bots, built from the arena's nav description and checked
- * against the real colliders, so a node is never inside a wall.
+ * against the real colliders, so a node is never inside a wall and an automatic link
+ * never crosses a hole or lava.
  *
  * nodes: { index, id, x, y, z, level, cost }
- * links: per node, an array of { to, cost, kind } where kind is walk, ramp, jump or drop.
+ * links: per node, an array of { to, cost, kind, via } where kind is walk, ramp, jump
+ * or drop, and via (optional) names a lift or crumbling bridge the link depends on.
  */
 export class NavGraph {
   static build(sim, nav) {
     const graph = new NavGraph();
     graph.sim = sim;
+    graph.passable = (id) => sim.arenaPhysics.passable(id);
     graph.populate(nav);
     return graph;
   }
@@ -35,6 +43,18 @@ export class NavGraph {
   surfaceY(x, fromY, z) {
     const toi = this.sim.castRay({ x, y: fromY, z }, DOWN, fromY + 5, STATIC_RAY_GROUPS);
     return toi === null ? null : fromY - toi;
+  }
+
+  /** True when the floor drops away (a lava channel, a hole) within `radius` of the point. */
+  nearDrop(x, y, z, radius) {
+    for (let i = 0; i < CLEARANCE_DIRS; i++) {
+      const a = (i / CLEARANCE_DIRS) * Math.PI * 2;
+      for (const r of [radius * 0.5, radius]) {
+        const top = this.surfaceY(x + Math.sin(a) * r, y + 2.5, z + Math.cos(a) * r);
+        if (top === null || top < y - GROUND_TOLERANCE) return true;
+      }
+    }
+    return false;
   }
 
   /** True when nothing static is within `radius` around the point at kart height. */
@@ -63,6 +83,7 @@ export class NavGraph {
         const top = this.surfaceY(x, g.y + 8, z);
         if (top === null || Math.abs(top - g.y) > 0.25) continue;
         if (!this.isClear(x, g.y, z, g.clearance)) continue;
+        if (g.edgeClearance && this.nearDrop(x, g.y, z, g.edgeClearance)) continue;
         this.addNode(`g:${x},${z}`, x, g.y, z, g.level);
       }
     }
@@ -83,8 +104,10 @@ export class NavGraph {
       }
     }
 
-    // Automatic links between visible nodes on the same level.
+    // Automatic links between visible nodes on the same level. In arenas with drops, the
+    // floor must also run under both sides of the kart, not just its middle.
     const r2 = nav.linkRadius * nav.linkRadius;
+    const lane = g.edgeClearance ? LINK_LANE : 0;
     for (let i = 0; i < this.nodes.length; i++) {
       const a = this.nodes[i];
       for (let j = i + 1; j < this.nodes.length; j++) {
@@ -94,7 +117,7 @@ export class NavGraph {
         const dz = b.z - a.z;
         const d2 = dx * dx + dz * dz;
         if (d2 > r2 || d2 < 1e-6) continue;
-        if (!this.corridorClear(a, b)) continue;
+        if (!this.corridorClear(a, b) || !this.groundContinuous(a, b, a.y, lane)) continue;
         const cost = Math.sqrt(d2) * Math.max(a.cost, b.cost);
         this.links[i].push({ to: j, cost, kind: 'walk' });
         this.links[j].push({ to: i, cost, kind: 'walk' });
@@ -109,8 +132,9 @@ export class NavGraph {
         continue;
       }
       const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-      this.links[a.index].push({ to: b.index, cost: d, kind: l.kind });
-      if (l.twoWay) this.links[b.index].push({ to: a.index, cost: d, kind: l.kind });
+      const via = l.via ?? null;
+      this.links[a.index].push({ to: b.index, cost: d, kind: l.kind, via });
+      if (l.twoWay) this.links[b.index].push({ to: a.index, cost: d, kind: l.kind, via });
     }
   }
 
@@ -121,6 +145,28 @@ export class NavGraph {
       if (segmentDistSqXZ(h.pos[0], h.pos[1], a.x, a.z, b.x, b.z) < r * r) return true;
     }
     return false;
+  }
+
+  /**
+   * True when solid floor runs all the way from a to b at height y: no lava channel,
+   * hole or step in between (bridges and decks count as floor). With `lane`, also along
+   * two parallel lines that far either side.
+   */
+  groundContinuous(a, b, y, lane = 0) {
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const len = Math.hypot(dx, dz);
+    const n = Math.floor(len / GROUND_STEP);
+    const ox = len > 0 ? (-dz / len) * lane : 0;
+    const oz = len > 0 ? (dx / len) * lane : 0;
+    for (const side of lane ? [0, -1, 1] : [0]) {
+      for (let i = 1; i <= n; i++) {
+        const t = i / (n + 1);
+        const top = this.surfaceY(a.x + dx * t + ox * side, y + 2.5, a.z + dz * t + oz * side);
+        if (top === null || Math.abs(top - y) > GROUND_TOLERANCE) return false;
+      }
+    }
+    return true;
   }
 
   /** Three parallel rays, a kart's width apart, must all be free of static geometry. */
@@ -167,6 +213,7 @@ export class NavGraph {
     const f = new Float64Array(n).fill(Infinity);
     const came = new Int32Array(n).fill(-1);
     const cameKind = new Array(n);
+    const cameVia = new Array(n);
     const closed = new Uint8Array(n);
     const goal = this.nodes[to];
     const h = (i) => {
@@ -187,19 +234,22 @@ export class NavGraph {
       closed[cur] = 1;
       for (const link of this.links[cur]) {
         if (closed[link.to]) continue;
+        // A lift that is down (or about to sink) or a bridge with tiles missing is no way through.
+        if (link.via && this.passable && !this.passable(link.via)) continue;
         const cost = g[cur] + link.cost;
         if (cost < g[link.to]) {
           g[link.to] = cost;
           f[link.to] = cost + h(link.to);
           came[link.to] = cur;
           cameKind[link.to] = link.kind;
+          cameVia[link.to] = link.via ?? null;
           open.push(link.to);
         }
       }
     }
     if (came[to] === -1) return null;
     const path = [];
-    for (let i = to; i !== from; i = came[i]) path.push({ node: this.nodes[i], kind: cameKind[i] });
+    for (let i = to; i !== from; i = came[i]) path.push({ node: this.nodes[i], kind: cameKind[i], via: cameVia[i] });
     path.reverse();
     return path;
   }

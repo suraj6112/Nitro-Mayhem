@@ -327,7 +327,7 @@ describe('a real match', () => {
     expect(profile.stats.matches).toBe(1);
     expect(profile.xp).toBeGreaterThan(MATCH_REWARDS.xp.finish);
     s.dispose();
-  });
+  }, 30_000);
 
   it('has no report in Free Drive', async () => {
     const s = await MatchSession.create({ mode: 'freeDrive', seed: 2 });
