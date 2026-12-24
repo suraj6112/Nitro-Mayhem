@@ -1156,8 +1156,11 @@ kbd { display: inline-block; padding: 1px 8px; border: 1px solid var(--orange); 
 @media (max-height: 520px) {
   .logo-nitro { font-size: 60px; }
   .logo-mayhem { font-size: 38px; }
-  .tagline { margin-top: 30px; }
-  .title-menu { margin: 14px 0 12px; }
+  /* The title logo's box hugs its letters: tilted at full width it was 57 px taller than
+     the letters, and the menu (with the arena row) must fit landscape phones 340 px tall. */
+  .title-brand .logo { width: max-content; }
+  .tagline { margin-top: 14px; }
+  .title-menu { margin: 10px 0 8px; gap: 10px; }
   .title-footer .controls-card { display: none; }
   .drag-hint { display: none; }
   /* Title settings: two columns (display | sound), so the dialog fits without scrolling. */
@@ -1646,6 +1649,17 @@ kbd { display: inline-block; padding: 1px 8px; border: 1px solid var(--orange); 
   .mode-grid .btn-label { font-size: 28px; }
   .mode-grid .btn-sub { font-size: 11px; letter-spacing: 0.12em; }
   .btn-small { min-height: 32px; padding: 2px 14px; font-size: 12px; }
+}
+/* Short screens: a compact title menu, so the Bots and Arena rows fit (see .title-brand .logo).
+   The Play label drops the bot count and length, so the Online label stays on one line. */
+@media (max-height: 520px) {
+  .title-screen { padding-top: calc(14px + var(--safe-t)); padding-bottom: calc(10px + var(--safe-b)); }
+  .title-row .btn { min-height: 38px; }
+  .mode-grid .sub-detail { display: none; }
+  .mode-grid { row-gap: 8px; }
+  .mode-grid .btn-play { min-height: 56px; padding-top: 4px; padding-bottom: 4px; }
+  .mode-grid .btn-label { font-size: 24px; }
+  .difficulty-row .segmented button { padding: 5px 14px; }
 }
 @media (max-width: 640px) {
   .pr-columns { grid-template-columns: 1fr; }

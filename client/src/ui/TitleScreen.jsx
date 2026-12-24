@@ -84,7 +84,9 @@ export default function TitleScreen({ game }) {
           >
             <span className="btn-label">{busy ? 'Loading…' : 'Play'}</span>
             <span className="btn-sub">
-              Bot Battle · {arena.name} · {battle.bots} bots · {battle.duration / 60} min · {DIFFICULTY_LABEL[difficulty]}
+              Bot Battle · {arena.name}
+              <span className="sub-detail"> · {battle.bots} bots · {battle.duration / 60} min</span>
+              {' · '}{DIFFICULTY_LABEL[difficulty]}
             </span>
           </button>
           <button

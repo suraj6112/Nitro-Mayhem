@@ -512,6 +512,56 @@ test('the bot difficulty is chosen on the title and kept', async ({ page }) => {
   await expect(page.locator('.mode-name')).toHaveText('BOT BATTLE · HARD');
 });
 
+test('the arena is picked on the title: Volcano Core loads, burns in its lava and is kept', async ({ page }) => {
+  await expect(page.getByRole('radio', { name: 'Neon Circuit' })).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('radio', { name: 'Volcano Core' }).click();
+  await expect(page.getByRole('button', { name: /^Play/ })).toContainText('Volcano Core');
+  // The live arena behind the title is rebuilt as the volcano.
+  await waitForTelemetry(page, (t) => t.screen === 'title' && t.arena === 'volcano-core' && t.arenaView === 'volcano-core' && !t.busy, { timeout: 20_000 });
+  await page.waitForTimeout(800);
+  expectRenderedScene(expect, await shoot(page, 'desktop-volcano-title'));
+
+  // The choice survives a reload.
+  await page.reload();
+  await waitForTitle(page);
+  await expect(page.getByRole('radio', { name: 'Volcano Core' })).toHaveAttribute('aria-checked', 'true');
+  await waitForTelemetry(page, (t) => t.arena === 'volcano-core' && !t.busy, { timeout: 20_000 });
+
+  const start = await startBattle(page);
+  expect(start.arena).toBe('volcano-core');
+  expect(start.karts).toBe(8);
+  await expect(page.locator('.mode-arena')).toHaveText('VOLCANO CORE');
+  await page.waitForTimeout(1500);
+  const t = await telemetry(page);
+  expect(t.drawCalls).toBeLessThan(300);
+  expect(t.triangles).toBeLessThan(TRIANGLE_BUDGET[t.preset]);
+  expectRenderedScene(expect, await shoot(page, 'desktop-volcano-battle'));
+
+  // Drop into the north moat: the lava slows and burns the kart and the HUD warns.
+  await recordEvents(page);
+  await page.evaluate(() => {
+    const g = window.__nitro.game;
+    g.player.teleport({ x: 0, y: 0.6, z: -26 }, 0);
+    g.camera.snap(g.kartView, g.player);
+    Object.assign(g.player.fx, { protect: 0, shield: 0, shieldHp: 0, phase: 0 });
+  });
+  const burning = await waitForTelemetry(page, (t) => t.inLava, { timeout: 3000 });
+  await waitForTelemetry(page, (t) => t.health < burning.health, { timeout: 3000 });
+  await expect(page.locator('.toast').filter({ hasText: 'LAVA! GET OUT' })).toBeVisible();
+  expect(await recorded(page, 'lavaEnter')).toEqual([expect.objectContaining({ vehicleId: 'player' })]);
+  const burns = await recorded(page, 'damage');
+  expect(burns.some((e) => e.targetId === 'player' && e.cause === 'lava')).toBe(true);
+  expectRenderedScene(expect, await shoot(page, 'desktop-volcano-lava'));
+
+  // Back on the title, Neon Circuit can be picked again.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Quit to title' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'title' && !t.busy, { timeout: 15_000 });
+  await page.getByRole('radio', { name: 'Neon Circuit' }).click();
+  await waitForTelemetry(page, (t) => t.arena === 'neon-circuit' && t.arenaView === 'neon-circuit' && !t.busy, { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: /^Play/ })).toContainText('Neon Circuit');
+});
+
 test('a gamepad fires abilities with B and cycles them with LB', async ({ page }) => {
   // A stand-in for a standard-mapping gamepad: the game polls navigator.getGamepads every step.
   await page.evaluate(() => {
