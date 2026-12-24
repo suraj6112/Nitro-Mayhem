@@ -225,7 +225,7 @@ const HOVER_RUNNER = derive({
   wheels: { radius: 0.18, width: 0.3 },
   suspension: { restLength: 0.7, stiffness: 5200, damping: 480, maxForce: 26000 },
   engine: { maxSpeed: 25, accel: 22, airThrust: 0.4 },
-  steering: { maxYawRate: 2.85, highSpeedFactor: 0.62, response: 14, inputRate: 8 },
+  steering: { maxYawRate: 2.85, highSpeedFactor: 0.62, response: 12.5, inputRate: 7.5 },
   grip: { lateral: 11, redirect: 0.3 },
   drift: { grip: 3.2, baseYawRate: 1.65 },
   air: { levelStrength: 11, yawControl: 2 },
