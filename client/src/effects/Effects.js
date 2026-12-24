@@ -122,8 +122,13 @@ export class Effects {
           const back = 3 + rand() * 3;
           let look;
           if (ram) look = { life: 0.26 + rand() * 0.12, size0: 0.8, size1: 0.12, r: 1, g: 0.42, b: 0.08, alpha: 0.95 };
-          else if (nitro) look = { life: 0.18 + rand() * 0.1, size0: 0.55, size1: 0.1, r: 0.45, g: 0.95, b: 1, alpha: 0.9 };
-          else look = { life: 0.15 + rand() * 0.1, size0: 0.5, size1: 0.1, r: 1, g: 0.6, b: 0.2, alpha: 0.9 };
+          else {
+            // The kart's boost trail cosmetic picks the flame colour.
+            const c = kartView.flameColor(nitro);
+            look = nitro
+              ? { life: 0.18 + rand() * 0.1, size0: 0.55, size1: 0.1, r: c.r, g: c.g, b: c.b, alpha: 0.9 }
+              : { life: 0.15 + rand() * 0.1, size0: 0.5, size1: 0.1, r: c.r, g: c.g, b: c.b, alpha: 0.9 };
+          }
           this.sparks.spawn(this.tmp.x, this.tmp.y, this.tmp.z,
             lv.x - this.fwd.x * back + (rand() - 0.5), lv.y + (rand() - 0.5), lv.z - this.fwd.z * back + (rand() - 0.5), look);
         }

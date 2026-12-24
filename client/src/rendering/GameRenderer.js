@@ -21,6 +21,8 @@ export class GameRenderer {
     this.renderer.info.autoReset = false;
 
     this.scene = new THREE.Scene();
+    // Every scene this renderer draws (the arena, the garage), for GPU restores and preset changes.
+    this.scenes = new Set([this.scene]);
     // Soft studio reflections, applied per material (karts, metal) rather than to the whole scene,
     // so floors stay dark while painted and metal surfaces still read at night.
     this.envMap = this.createEnvMap();
@@ -84,11 +86,19 @@ export class GameRenderer {
 
     const stale = this.envMap;
     this.envMap = this.createEnvMap();
-    this.scene.traverse((o) => {
-      const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-      for (const m of mats) if (m.envMap === stale) m.envMap = this.envMap;
+    this.forEachMaterial((m) => {
+      if (m.envMap === stale) m.envMap = this.envMap;
     });
     this.resize();
+  }
+
+  forEachMaterial(fn) {
+    for (const scene of this.scenes) {
+      scene.traverse((o) => {
+        const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+        for (const m of mats) fn(m);
+      });
+    }
   }
 
   addShadowLight(light) {
@@ -104,9 +114,8 @@ export class GameRenderer {
     this.applyShadowSettings();
     if (shadowsChanged) {
       // Materials compile shadow support in, so they must rebuild when shadows toggle.
-      this.scene.traverse((o) => {
-        const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
-        for (const m of mats) m.needsUpdate = true;
+      this.forEachMaterial((m) => {
+        m.needsUpdate = true;
       });
     }
     this.buildComposer();
@@ -139,7 +148,8 @@ export class GameRenderer {
       samples: this.preset.msaaSamples,
     });
     this.composer = new EffectComposer(this.renderer, target);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.renderPass = new RenderPass(this.scene, this.camera);
+    this.composer.addPass(this.renderPass);
     this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.4, 0.9);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -202,10 +212,16 @@ export class GameRenderer {
     this.resize();
   }
 
-  render() {
+  /** Draws a scene (the arena by default) through the post-processing chain. */
+  render(scene = this.scene, camera = this.camera) {
     this.renderer.info.reset();
-    if (this.composer) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    if (this.composer) {
+      this.renderPass.scene = scene;
+      this.renderPass.camera = camera;
+      this.composer.render();
+    } else {
+      this.renderer.render(scene, camera);
+    }
   }
 
   dispose() {

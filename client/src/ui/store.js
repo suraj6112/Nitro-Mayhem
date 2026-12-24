@@ -1,4 +1,6 @@
 import { create } from 'zustand';
+import { applyMatch, equip, purchase, refreshMissions } from '@nitro/shared';
+import { loadProfile, saveProfile } from '../storage/profile.js';
 import { loadSettings, saveSettings } from '../storage/settings.js';
 import { isTouchDevice } from '../config/graphics.js';
 
@@ -54,13 +56,15 @@ const FRESH_MATCH = {
 
 /** UI state. The game pushes HUD values here a few times a second. */
 export const useGameStore = create((set, get) => ({
-  screen: 'loading', // loading | title | playing | paused | results | error
+  screen: 'loading', // loading | title | garage | challenges | playing | paused | results | error
   loadingProgress: 0,
   loadError: null,
   errorKind: 'startup', // startup | webgl | gpu-lost
   graphicsLost: false,
   busy: false,
   settings: loadSettings(),
+  // Progression saved on this device: XP, coins, cosmetics, missions, stats.
+  profile: loadProfile(),
   hud: EMPTY_HUD,
   matchInfo: { mode: 'freeDrive', name: 'Free Drive', difficulty: 'normal', combat: false },
   toasts: [],
@@ -83,6 +87,37 @@ export const useGameStore = create((set, get) => ({
   setMatchInfo: (matchInfo) => set({ matchInfo, toasts: [], ...FRESH_MATCH }),
   setResults: (results) => set({ results }),
   setDeath: (death) => set({ death }),
+
+  /** Replaces the profile and saves it (no-op when unchanged). */
+  setProfile: (profile) => {
+    if (profile === get().profile) return;
+    saveProfile(profile);
+    set({ profile });
+  },
+
+  /** Starts new daily or weekly missions when a period has rolled over. */
+  refreshProfile: (now = new Date()) => get().setProfile(refreshMissions(get().profile, now)),
+
+  /** Buys a cosmetic with coins. Returns { ok, reason }. */
+  buyItem: (id) => {
+    const result = purchase(get().profile, id);
+    if (result.ok) get().setProfile(result.profile);
+    return result;
+  },
+
+  /** Equips an owned cosmetic. Returns { ok, reason }. */
+  equipItem: (id) => {
+    const result = equip(get().profile, id);
+    if (result.ok) get().setProfile(result.profile);
+    return result;
+  },
+
+  /** Adds a finished match to the profile; returns the reward summary for the results screen. */
+  recordMatch: (report, now = new Date()) => {
+    const { profile, summary } = applyMatch(get().profile, report, now);
+    get().setProfile(profile);
+    return summary;
+  },
 
   updateSettings: (patch) => {
     const settings = { ...get().settings, ...patch };

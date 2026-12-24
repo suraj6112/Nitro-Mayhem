@@ -8,6 +8,8 @@ import { Simulation } from '../sim/Simulation.js';
 import { NavGraph } from '../bots/NavGraph.js';
 import { BotBrain } from '../bots/BotBrain.js';
 import { Match } from './Match.js';
+import { DEFAULT_LOOK, randomLook, sanitizeLook } from '../config/cosmetics.js';
+import { MatchTracker, buildMatchReport } from '../progression/MatchTracker.js';
 
 const SETTLE_STEPS = 60;
 export const PLAYER_ID = 'player';
@@ -32,7 +34,7 @@ function shuffle(list, rng) {
 export class MatchSession {
   static async create({
     arena = NEON_CIRCUIT, mode = 'botBattle', seed = 1, difficulty = DEFAULT_BOT_DIFFICULTY,
-    playerName = 'You', playerPaint = PLAYER_PAINT, playerIsBot = false,
+    playerName = 'You', playerPaint = PLAYER_PAINT, playerLook = DEFAULT_LOOK, playerIsBot = false,
   } = {}) {
     const modeCfg = MATCH_MODES[mode];
     if (!modeCfg) throw new Error(`Unknown mode "${mode}"`);
@@ -40,13 +42,16 @@ export class MatchSession {
     const rng = seededRandom((seed ^ 0x5bd1e995) >>> 0);
     const spawnOrder = mode === 'freeDrive' ? arena.spawns.map((_, i) => i) : shuffle(arena.spawns.map((_, i) => i), rng);
 
-    const participants = [{ id: PLAYER_ID, name: playerName, isBot: false, paint: playerPaint }];
+    const participants = [{ id: PLAYER_ID, name: playerName, isBot: false, paint: playerPaint, look: sanitizeLook(playerLook) }];
     sim.addVehicle(DEFAULT_VEHICLE_ID, spawnOrder[0], PLAYER_ID);
     const roster = shuffle(BOT_ROSTER, rng).slice(0, modeCfg.bots);
+    // Bots wear cosmetics from the whole catalogue. A separate generator keeps the
+    // simulation's random choices the same as before cosmetics existed.
+    const lookRng = seededRandom((seed ^ 0x1b873593) >>> 0);
     roster.forEach((bot, i) => {
       const id = `bot-${i + 1}`;
       sim.addVehicle(DEFAULT_VEHICLE_ID, spawnOrder[(i + 1) % spawnOrder.length], id);
-      participants.push({ id, name: bot.name, isBot: true, paint: bot.paint, personality: bot.personality });
+      participants.push({ id, name: bot.name, isBot: true, paint: bot.paint, personality: bot.personality, look: randomLook(lookRng) });
     });
 
     // Let every kart settle on its springs before the countdown.
@@ -84,6 +89,8 @@ export class MatchSession {
     this.pressure = mode.bots > 0 ? (BOT_DIFFICULTY[difficulty] ?? BOT_DIFFICULTY.normal).pressure : 0;
     this.directorRng = seededRandom((seed ^ 0x2545f491) >>> 0);
     this.directorTimer = 0;
+    // Counts what the player does in a scored match, for missions and achievements.
+    this.tracker = mode.bots > 0 ? new MatchTracker(PLAYER_ID) : null;
   }
 
   /**
@@ -125,8 +132,25 @@ export class MatchSession {
     for (const brain of this.brains) inputs[brain.vehicle.id] = brain.think(SIM_DT);
     if (!this.playerBrain) inputs[PLAYER_ID] = playerInput;
     this.match.beforeStep();
+    const scoring = this.match.state === 'playing';
     this.sim.step(inputs);
+    if (scoring && this.tracker) this.tracker.onEvents(this.sim.events);
     this.match.afterStep(SIM_DT);
+  }
+
+  /** The player's report of a finished scored match (null before the end, or in Free Drive). */
+  report() {
+    if (!this.tracker || this.match.state !== 'ended') return null;
+    const standing = this.match.results.find((r) => r.id === PLAYER_ID);
+    if (!standing) return null;
+    return buildMatchReport({
+      standing,
+      players: this.match.results.length,
+      tracker: this.tracker,
+      difficulty: this.difficulty,
+      mode: this.mode.id,
+      duration: this.match.elapsed,
+    });
   }
 
   dispose() {

@@ -171,7 +171,7 @@ export class GameAudio {
   musicFor(screen, game) {
     if (screen === 'results') return this.stingerTimer > 0 ? null : 'menu';
     if (screen === 'playing' || screen === 'paused') return game.session?.mode.id === 'botBattle' ? 'battle' : 'menu';
-    if (screen === 'title') return 'menu';
+    if (screen === 'title' || screen === 'garage' || screen === 'challenges') return 'menu';
     return null;
   }
 

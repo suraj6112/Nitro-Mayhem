@@ -14,6 +14,75 @@ const rgb = (c) => {
   const col = hex(c);
   return { r: col.r, g: col.g, b: col.b };
 };
+// Debris shapes, as box scale factors: body panels and cube "pixels".
+const PANEL = [1, 1, 1];
+const PIXEL = [0.6, 1, 0.45];
+
+// Wreck cosmetics: debris, particle bursts, smoke and rings for each style.
+const WRECKS = {
+  blast: {
+    bursts: [
+      { count: 70, life: 0.7, size: 0.55, color: { r: 1, g: 0.75, b: 0.3 }, gravity: -14, drag: 0.7, speed: 14, up: 7 },
+      { count: 40, life: 0.5, size: 0.7, color: 'paint', gravity: -8, drag: 1.2, speed: 9, up: 5 },
+    ],
+    smoke: { count: 26, life: 1.6, color: { r: 0.22, g: 0.24, b: 0.32 } },
+    rings: [
+      { r1: 9, life: 0.55, color: '#ffb347' },
+      { r1: 3.5, life: 0.5, color: '#ffffff', opacity: 0.9, column: true, height: 7 },
+    ],
+  },
+  confetti: {
+    palette: ['#ff2bb4', '#19e3ff', '#ffe14a', '#9dff2e', '#7a4dff', '#ffffff'],
+    debris: 24, size: 0.45, gravity: 9, spread: 0.8, lift: 1.3, spin: 26,
+    bursts: [
+      { count: 30, life: 0.9, size: 0.4, color: '#ff2bb4', gravity: -5, drag: 1.4, speed: 10, up: 8 },
+      { count: 30, life: 0.9, size: 0.4, color: '#19e3ff', gravity: -5, drag: 1.4, speed: 10, up: 8 },
+      { count: 30, life: 0.9, size: 0.4, color: '#ffe14a', gravity: -5, drag: 1.4, speed: 10, up: 8 },
+    ],
+    smoke: { count: 10, life: 0.8, color: '#e8ecf6', alpha: 0.35, size: 3 },
+    rings: [{ r1: 6, life: 0.45, color: '#ff2bb4' }],
+  },
+  plasma: {
+    palette: ['#151b30', '#2a1f4a', '#a77bff'],
+    debris: 10, spread: 0.7,
+    bursts: [
+      { count: 60, life: 0.6, size: 0.6, color: '#a77bff', gravity: 0, drag: 1.6, speed: 16, up: 4 },
+      { count: 40, life: 0.45, size: 0.45, color: '#19e3ff', gravity: 0, drag: 2, speed: 11, up: 6 },
+    ],
+    smoke: { count: 14, life: 1.1, color: '#4a3570', alpha: 0.4 },
+    rings: [
+      { r1: 11, life: 0.6, color: '#a77bff' },
+      { r1: 6, life: 0.45, color: '#19e3ff', opacity: 0.8 },
+      { r1: 2.5, life: 0.6, color: '#d9c6ff', column: true, height: 10 },
+    ],
+  },
+  pixel: {
+    palette: ['#19e3ff', '#ff2bd6', '#9dff2e', '#ffe14a'],
+    debris: 22, size: 0.55, shape: PIXEL, spin: 0, lift: 1.1,
+    bursts: [
+      { count: 50, life: 0.5, size: 0.5, color: '#19e3ff', gravity: -12, drag: 1, speed: 10, up: 5 },
+      { count: 40, life: 0.5, size: 0.5, color: '#ff2bd6', gravity: -12, drag: 1, speed: 10, up: 5 },
+    ],
+    rings: [
+      { r1: 7, life: 0.4, color: '#19e3ff' },
+      { r1: 4, life: 0.35, color: '#ff2bd6', opacity: 0.8 },
+    ],
+  },
+  cryo: {
+    palette: ['#e8fbff', '#bfe9ff', '#7fc8ff', '#ffffff'],
+    debris: 20, size: 0.7, shape: [0.5, 1.4, 0.5], gravity: 28, spread: 0.9,
+    bursts: [
+      { count: 60, life: 0.7, size: 0.45, color: '#d6f6ff', gravity: -16, drag: 0.8, speed: 12, up: 6 },
+      { count: 30, life: 0.9, size: 0.3, color: '#7fc8ff', gravity: -4, drag: 1.6, speed: 6, up: 3 },
+    ],
+    smoke: { count: 30, life: 2.4, color: '#cfe9f7', alpha: 0.42, up: 0.8, speed: 4.5, size: 5 },
+    rings: [
+      { r1: 9, life: 0.6, color: '#9fe8ff' },
+      { r1: 3, life: 0.5, color: '#ffffff', opacity: 0.8, column: true, height: 6 },
+    ],
+  },
+};
+export const WRECK_STYLES = Object.keys(WRECKS);
 const ABILITY_RGB = Object.fromEntries(ABILITY_IDS.map((id) => [id, rgb(ABILITIES[id].color)]));
 
 const additive = (color, opacity = 1) => new THREE.MeshBasicMaterial({
@@ -170,37 +239,51 @@ export class CombatView {
     this.effects.burst(this.effects.sparks, p, count, { speed, up, ...look });
   }
 
-  /** Breaks a destroyed kart into colourful fragments with sparks, smoke and an energy blast. */
-  explode(e, paint) {
+  /**
+   * Breaks a destroyed kart apart. `style` is the kart's wreck cosmetic: blast (fire and
+   * panels), confetti, plasma, pixel or cryo.
+   */
+  explode(e, paint, style = 'blast') {
     const p = e.pos;
     const base = hex(paint);
-    const palette = [base, base.clone().multiplyScalar(0.6), hex('#e3e8f2'), hex('#19e3ff'), hex('#151b30')];
+    const look = WRECKS[style] ?? WRECKS.blast;
+    const palette = look.palette ? look.palette.map(hex) : [base, base.clone().multiplyScalar(0.6), hex('#e3e8f2'), hex('#19e3ff'), hex('#151b30')];
     const vx = e.vel?.x ?? 0;
     const vz = e.vel?.z ?? 0;
-    for (let i = 0; i < DEBRIS_PER_KART; i++) {
+    const count = look.debris ?? DEBRIS_PER_KART;
+    for (let i = 0; i < count; i++) {
       if (this.debris.length >= MAX_DEBRIS) this.debris.shift();
       const a = Math.random() * Math.PI * 2;
-      const s = 4 + Math.random() * 7;
+      const s = (4 + Math.random() * 7) * (look.spread ?? 1);
+      const spin = look.spin ?? 18;
       this.debris.push({
         x: p.x + (Math.random() - 0.5) * 1.2, y: p.y + Math.random() * 0.6, z: p.z + (Math.random() - 0.5) * 1.6,
-        vx: Math.cos(a) * s + vx * 0.35, vy: 5 + Math.random() * 8, vz: Math.sin(a) * s + vz * 0.35,
-        rx: Math.random() * 6, ry: Math.random() * 6, rz: Math.random() * 6,
-        wx: (Math.random() - 0.5) * 18, wy: (Math.random() - 0.5) * 18, wz: (Math.random() - 0.5) * 18,
-        floor: p.y - 0.55, life: 2.6 + Math.random() * 0.8, age: 0,
-        size: 0.6 + Math.random() * 0.9, color: palette[i % palette.length],
+        vx: Math.cos(a) * s + vx * 0.35, vy: (5 + Math.random() * 8) * (look.lift ?? 1), vz: Math.sin(a) * s + vz * 0.35,
+        rx: spin ? Math.random() * 6 : 0, ry: spin ? Math.random() * 6 : 0, rz: spin ? Math.random() * 6 : 0,
+        wx: (Math.random() - 0.5) * spin, wy: (Math.random() - 0.5) * spin, wz: (Math.random() - 0.5) * spin,
+        floor: p.y - 0.55, life: 2.6 + Math.random() * 0.8, age: 0, gravity: look.gravity ?? 24,
+        size: (0.6 + Math.random() * 0.9) * (look.size ?? 1), shape: look.shape ?? PANEL, color: palette[i % palette.length],
       });
     }
-    this.burstAt(p, 70, { life: 0.7, size0: 0.55, size1: 0.05, r: 1, g: 0.75, b: 0.3, gravity: -14, drag: 0.7 }, 14, 7);
-    this.burstAt(p, 40, { life: 0.5, size0: 0.7, size1: 0.1, r: base.r, g: base.g, b: base.b, gravity: -8, drag: 1.2 }, 9, 5);
-    this.effects.burst(this.effects.smoke, { x: p.x, y: p.y + 0.4, z: p.z }, 26, {
-      speed: 3.5, up: 2.2, life: 1.6, size0: 1.2, size1: 4.2, r: 0.22, g: 0.24, b: 0.32, alpha: 0.5, drag: 1.6,
-    });
-    this.spawnRing({ x: p.x, y: p.y - 0.5, z: p.z, r0: 0.5, r1: 9, life: 0.55, color: '#ffb347', opacity: 1 });
-    this.spawnRing({ x: p.x, y: p.y - 0.5, z: p.z, r0: 0.5, r1: 3.5, life: 0.5, color: '#ffffff', opacity: 0.9, column: true, height: 7 });
+    const colorOf = (c) => (c === 'paint' ? { r: base.r, g: base.g, b: base.b } : typeof c === 'string' ? rgb(c) : c);
+    for (const b of look.bursts) {
+      const c = colorOf(b.color);
+      this.burstAt(p, b.count, { life: b.life, size0: b.size, size1: 0.05, ...c, gravity: b.gravity ?? -10, drag: b.drag ?? 1 }, b.speed, b.up);
+    }
+    if (look.smoke) {
+      const sm = look.smoke;
+      const c = colorOf(sm.color);
+      this.effects.burst(this.effects.smoke, { x: p.x, y: p.y + 0.4, z: p.z }, sm.count, {
+        speed: sm.speed ?? 3.5, up: sm.up ?? 2.2, life: sm.life, size0: 1.2, size1: sm.size ?? 4.2, ...c, alpha: sm.alpha ?? 0.5, drag: 1.6,
+      });
+    }
+    for (const r of look.rings) {
+      this.spawnRing({ x: p.x, y: p.y - 0.5, z: p.z, r0: r.r0 ?? 0.5, r1: r.r1, life: r.life, color: r.color, opacity: r.opacity ?? 1, column: !!r.column, height: r.height ?? 7 });
+    }
   }
 
-  /** Reacts to one simulation event. paintOf(id) gives a kart's colour. */
-  onEvent(e, sim, paintOf) {
+  /** Reacts to one simulation event. paintOf(id) gives a kart's colour, wreckOf(id) its wreck style. */
+  onEvent(e, sim, paintOf, wreckOf = () => 'blast') {
     const vehicle = e.vehicleId ? sim.vehicleById(e.vehicleId) : null;
     const p = vehicle?.alive ? vehicle.currPos : null;
     switch (e.type) {
@@ -251,7 +334,7 @@ export class CombatView {
         this.burstAt(e.pos, e.ramming ? 46 : 22, { life: 0.45, size0: 0.45, size1: 0.05, r: 1, g: 0.6, b: 0.2, gravity: -14, drag: 0.8 }, 9, 4);
         break;
       case 'destroyed':
-        this.explode(e, paintOf(e.victimId));
+        this.explode(e, paintOf(e.victimId), wreckOf(e.victimId));
         break;
       case 'respawned':
         if (e.pos) {
@@ -283,11 +366,12 @@ export class CombatView {
 
   update(dt, alpha, camera) {
     this.time += dt;
+    // Blasts and debris also play without a simulation (the garage previews wrecks).
+    this.updateRings(dt, camera);
+    this.updateDebris(dt);
     if (!this.sim) return;
     this.updateOrbs(dt, alpha);
     this.updateTrails(dt);
-    this.updateRings(dt, camera);
-    this.updateDebris(dt);
     this.updatePickups(dt);
   }
 
@@ -409,7 +493,7 @@ export class CombatView {
     for (const d of list) {
       d.age += dt;
       if (d.age >= d.life) continue;
-      d.vy -= 24 * dt;
+      d.vy -= d.gravity * dt;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
@@ -433,7 +517,7 @@ export class CombatView {
       const shrink = Math.min(1, (d.life - d.age) / 0.6);
       const s = d.size * shrink;
       this.quat.setFromEuler(this.euler.set(d.rx, d.ry, d.rz));
-      this.matrix.compose(this.pos.set(d.x, d.y, d.z), this.quat, this.scale.set(s, s, s));
+      this.matrix.compose(this.pos.set(d.x, d.y, d.z), this.quat, this.scale.set(s * d.shape[0], s * d.shape[1], s * d.shape[2]));
       this.debrisMesh.setMatrixAt(i, this.matrix);
       this.debrisMesh.setColorAt(i, d.color);
     }

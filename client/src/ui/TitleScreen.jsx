@@ -3,6 +3,7 @@ import { BOT_DIFFICULTY_IDS, MATCH_MODES } from '@nitro/shared';
 import { useGameStore } from './store.js';
 import ControlsCard from './ControlsCard.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
+import { ProfileChip } from './progression.jsx';
 
 const DIFFICULTY_LABEL = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 const battle = MATCH_MODES.botBattle;
@@ -42,8 +43,11 @@ export default function TitleScreen({ game }) {
   const difficulty = useGameStore((s) => s.settings.botDifficulty);
   const update = useGameStore((s) => s.updateSettings);
   const busy = useGameStore((s) => s.busy);
+  const daily = useGameStore((s) => s.profile.daily);
+  const openMissions = daily ? daily.missions.filter((m) => !m.done).length : 0;
   return (
     <div className="title-screen">
+      <div className="title-profile"><ProfileChip /></div>
       <div className="title-brand">
         <div className="logo">
           <span className="logo-nitro">NITRO</span>
@@ -83,7 +87,13 @@ export default function TitleScreen({ game }) {
           </div>
         </div>
         <div className="title-row">
-          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => game.startFreeDrive()}>
+          <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => game.openGarage()}>
+            <span>Garage</span>
+          </button>
+          <button type="button" className="btn btn-secondary btn-challenges" disabled={busy} onClick={() => game.openChallenges()}>
+            <span>Challenges{openMissions > 0 && <i className="menu-badge" aria-label={`${openMissions} daily missions open`}>{openMissions}</i>}</span>
+          </button>
+          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => game.startFreeDrive()}>
             <span>Free Drive</span>
           </button>
           <button
@@ -102,7 +112,7 @@ export default function TitleScreen({ game }) {
         <ControlsCard />
         <div className="title-side">
           <div className="drag-hint" aria-hidden="true">Drag to look around</div>
-          <div className="build-tag">Phase 3 · Visual polish</div>
+          <div className="build-tag">Phase 4 · Progression</div>
         </div>
       </div>
 

@@ -21,3 +21,15 @@ export { NavGraph } from './bots/NavGraph.js';
 export { BotBrain } from './bots/BotBrain.js';
 export { Match } from './match/Match.js';
 export { MatchSession, PLAYER_ID } from './match/MatchSession.js';
+export {
+  COSMETICS, COSMETIC_CATEGORIES, COSMETIC_CATEGORY_IDS, DEFAULT_LOOK, cosmeticsIn, getCosmetic, randomLook, sanitizeLook,
+} from './config/cosmetics.js';
+export {
+  ACHIEVEMENTS, DAILY_MISSIONS, LEVELS, MATCH_REWARDS, MATCH_STATS, MISSIONS_PER_PERIOD, RECORDS, TRACKING, WEEKLY_MISSIONS,
+} from './config/progression.js';
+export { levelForXp, levelInfo, xpForLevel, xpToNext } from './progression/levels.js';
+export { MatchTracker, buildMatchReport } from './progression/MatchTracker.js';
+export {
+  PROFILE_VERSION, achievementValue, applyMatch, checkAchievements, createProfile, dayKey, drawMissions, equip, isOwned,
+  matchRewards, missionDef, ownedCount, periodEnds, profileLevel, purchase, refreshMissions, sanitizeProfile, weekKey,
+} from './progression/profile.js';

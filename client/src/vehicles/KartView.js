@@ -1,12 +1,11 @@
 import * as THREE from 'three';
-import { ABILITIES, math } from '@nitro/shared';
+import { ABILITIES, getCosmetic, math } from '@nitro/shared';
 import { createKartModel } from './KartModel.js';
+import { exhaustColor, flameColor, trailColors } from './trails.js';
+import { poseVictory, resetRig } from './victory.js';
 
 const TAIL_IDLE = new THREE.Color('#ff2040').multiplyScalar(1.1);
 const TAIL_BRAKE = new THREE.Color('#ff2040').multiplyScalar(3.2);
-const EXHAUST_IDLE = new THREE.Color('#ff7a1a').multiplyScalar(0.9);
-const EXHAUST_BOOST = new THREE.Color('#ffd27a').multiplyScalar(3.4);
-const EXHAUST_NITRO = new THREE.Color('#7ff3ff').multiplyScalar(3.6);
 const EXHAUST_RAM = new THREE.Color(ABILITIES.nitroRam.color).multiplyScalar(4);
 const GLOW_BASE = new THREE.Color('#19e3ff');
 const GLOW_NITRO = new THREE.Color('#7ff3ff');
@@ -60,6 +59,12 @@ export class KartView {
     this.paint = new THREE.Color(options.paint || '#ff6a1a');
     this.model = createKartModel(vehicle.cfg, options);
     this.root = this.model.root;
+    // Cosmetic effects from the look: boost flames, wreck style, victory animation.
+    this.trail = trailColors(getCosmetic(this.model.look.trail));
+    this.wreckStyle = getCosmetic(this.model.look.wreck).style;
+    this.victoryStyle = getCosmetic(this.model.look.victory).style;
+    this.victory = null;
+    this.flame = { r: 1, g: 1, b: 1 };
     scene.add(this.root);
 
     if (!bubbleGeometry) bubbleGeometry = new THREE.IcosahedronGeometry(1, 2);
@@ -104,6 +109,17 @@ export class KartView {
   /** Small visual bounce when a drift starts. */
   driftHop() {
     this.hopVel = 2.4;
+  }
+
+  /** Starts (or stops, with null) the victory animation. */
+  playVictory(style = this.victoryStyle) {
+    this.victory = style ? { style, t: 0 } : null;
+    if (!style) resetRig(this.model.rig);
+  }
+
+  /** Colour of one flame particle while boosting (r, g, b in 0..1). */
+  flameColor(nitro) {
+    return flameColor(this.trail, nitro, this.time, Math.random(), this.flame);
   }
 
   /** Brief white flash on the paint when the kart takes a hit. */
@@ -205,9 +221,9 @@ export class KartView {
     const m = this.model.materials;
     m.tail.color.lerpColors(TAIL_IDLE, TAIL_BRAKE, v.braking ? 1 : 0);
     if (fx.ram > 0) m.exhaust.color.copy(EXHAUST_RAM);
-    else if (v.nitroActive) m.exhaust.color.copy(EXHAUST_NITRO);
-    else if (v.boostTimer > 0) m.exhaust.color.copy(EXHAUST_BOOST);
-    else m.exhaust.color.copy(EXHAUST_IDLE);
+    else if (v.nitroActive) exhaustColor(this.trail, true, this.time, 3.6, m.exhaust.color);
+    else if (v.boostTimer > 0) exhaustColor(this.trail, false, this.time, 3.4, m.exhaust.color);
+    else exhaustColor(this.trail, false, this.time, 0.9, m.exhaust.color);
     let glow = GLOW_BASE;
     let glowPulse = 1.1;
     if (fx.ram > 0) {
@@ -225,7 +241,15 @@ export class KartView {
 
     this.hitFlash = Math.max(0, this.hitFlash - dt * 6);
     m.paint.emissive.copy(this.paint).lerp(PROTECT_COLOR, this.hitFlash);
-    m.paint.emissiveIntensity = 0.12 + this.hitFlash * 1.4;
+    const base = m.paint.userData.baseEmissive;
+    // Neon paint breathes.
+    const glowBase = base > 0.3 ? base * (0.85 + 0.15 * Math.sin(this.time * 3)) : base;
+    m.paint.emissiveIntensity = glowBase + this.hitFlash * 1.4;
+
+    if (this.victory) {
+      this.victory.t += dt;
+      poseVictory(this.model.rig, this.victory.style, this.victory.t, cfg);
+    }
 
     // Phase Shift: ghostly and flickering.
     this.setGhost(fx.phase > 0);
@@ -253,8 +277,7 @@ export class KartView {
   }
 
   dispose() {
-    this.root.removeFromParent();
-    for (const mat of this.model.ownMaterials) mat.dispose();
+    this.model.dispose();
     this.bubbleMat.dispose();
   }
 }

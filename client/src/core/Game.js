@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
-  createInput, math,
+  TRACKING, createInput, createProfile, getCosmetic, levelInfo, math, sanitizeProfile,
 } from '@nitro/shared';
 import { ArenaView } from '../arenas/ArenaView.js';
 import { GameAudio } from '../audio/GameAudio.js';
@@ -14,6 +14,7 @@ import { Confetti } from '../effects/Confetti.js';
 import { Effects } from '../effects/Effects.js';
 import { SpeedLines } from '../effects/SpeedLines.js';
 import { GameRenderer } from '../rendering/GameRenderer.js';
+import { GarageView } from '../garage/GarageView.js';
 import { Minimap } from '../ui/Minimap.js';
 import { WorldLabels } from '../ui/WorldLabels.js';
 import { useGameStore } from '../ui/store.js';
@@ -69,6 +70,7 @@ export class Game {
     this.deniedTimer = 0;
     this.camDir = new THREE.Vector3();
     this.paintOf = (id) => this.views.get(id)?.participant.paint ?? '#ffffff';
+    this.wreckOf = (id) => this.views.get(id)?.view.wreckStyle ?? 'blast';
     this.audio = new GameAudio();
     // How long to wait for the browser to restore a lost WebGL context before giving up.
     this.restoreTimeoutMs = 10_000;
@@ -110,13 +112,18 @@ export class Game {
     this.minimap = new Minimap(NEON_CIRCUIT);
     this.camera = new ChaseCamera(this.renderer.camera, null);
     this.camera.shakeEnabled = store.settings.cameraShake;
+    this.garage = new GarageView(this.renderer);
+    this.garage.onSound = (name) => this.audio.engine.running && this.audio.engine.play(name, { volume: 0.55 });
     await this.loadSession('freeDrive');
     store.setLoading(0.85);
     this.camera.setMode('orbit');
 
     this.unsubscribe = this.store.subscribe((state, prev) => {
       if (state.settings !== prev.settings) this.applySettings(state.settings, prev.settings);
-      if (state.screen !== prev.screen) this.renderer.renderer.domElement.classList.toggle('orbit-drag', state.screen === 'title');
+      if (state.profile.equipped !== prev.profile.equipped) this.refreshPlayerLook();
+      if (state.screen !== prev.screen) {
+        this.renderer.renderer.domElement.classList.toggle('orbit-drag', state.screen === 'title' || state.screen === 'garage');
+      }
     });
     this.listenOrbitDrag();
     this.audio.applySettings(store.settings);
@@ -157,6 +164,7 @@ export class Game {
     if (settings.graphics !== prev.graphics) {
       this.renderer.setPreset(settings.graphics);
       this.effects.setPreset(GRAPHICS_PRESETS[settings.graphics]);
+      this.garage.setPreset(GRAPHICS_PRESETS[settings.graphics]);
       this.arenaView.setPreset(GRAPHICS_PRESETS[settings.graphics]);
     }
     this.camera.shakeEnabled = settings.cameraShake;
@@ -169,7 +177,11 @@ export class Game {
 
   /** Builds a new session and swaps it in whole: the old one keeps running until the new one is ready. */
   async loadSession(mode, difficulty = DEFAULT_BOT_DIFFICULTY) {
-    const session = await MatchSession.create({ arena: NEON_CIRCUIT, mode, seed: randomSeed(), difficulty, playerName: 'You' });
+    const look = this.store.getState().profile.equipped;
+    const session = await MatchSession.create({
+      arena: NEON_CIRCUIT, mode, seed: randomSeed(), difficulty, playerName: 'You',
+      playerLook: look, playerPaint: getCosmetic(look.paint).color,
+    });
     this.swapSession(session);
     return session;
   }
@@ -182,8 +194,7 @@ export class Game {
     this.session = session;
     session.participants.forEach((participant, slot) => {
       const vehicle = session.sim.vehicleById(participant.id);
-      const view = new KartView(vehicle, this.renderer.scene, { paint: participant.paint, envMap: this.renderer.envMap });
-      const entry = { vehicle, view, slot, participant };
+      const entry = { vehicle, view: this.createKartView(vehicle, participant), slot, participant };
       this.views.set(participant.id, entry);
       this.kartList.push(entry);
     });
@@ -204,6 +215,30 @@ export class Game {
       difficulty: session.difficulty,
       combat,
     });
+  }
+
+  createKartView(vehicle, participant) {
+    return new KartView(vehicle, this.renderer.scene, {
+      paint: participant.paint,
+      finish: getCosmetic(participant.look?.paint)?.finish ?? 'gloss',
+      look: participant.look,
+      envMap: this.renderer.envMap,
+    });
+  }
+
+  /**
+   * The player changed their look in the garage: rebuild their kart in the background
+   * Free Drive. A match in progress keeps the look it started with.
+   */
+  refreshPlayerLook() {
+    const entry = this.views.get(PLAYER_ID);
+    if (!entry || this.session.mode.bots > 0) return;
+    const look = this.store.getState().profile.equipped;
+    entry.participant.look = { ...look };
+    entry.participant.paint = getCosmetic(look.paint).color;
+    entry.view.dispose();
+    entry.view = this.createKartView(entry.vehicle, entry.participant);
+    this.labels.setParticipants(this.session.participants, PLAYER_ID);
   }
 
   /** Runs one session change at a time; extra clicks while one is loading are ignored. */
@@ -309,11 +344,42 @@ export class Game {
     });
   }
 
+  // ------------------------------------------------------------ menus
+
+  /** The garage: a showroom of its own, opened from the title screen. */
+  openGarage() {
+    const ui = this.store.getState();
+    if (ui.screen !== 'title' || this.pending) return;
+    this.garage.show(ui.profile.equipped);
+    ui.setScreen('garage');
+  }
+
+  closeGarage() {
+    if (this.store.getState().screen !== 'garage') return;
+    this.garage.hide();
+    this.store.getState().setScreen('title');
+  }
+
+  openChallenges() {
+    const ui = this.store.getState();
+    if (ui.screen !== 'title' || this.pending) return;
+    ui.refreshProfile();
+    ui.setScreen('challenges');
+  }
+
+  closeChallenges() {
+    if (this.store.getState().screen === 'challenges') this.store.getState().setScreen('title');
+  }
+
   showResults() {
     this.input.clear();
     this.input.setCapturing(false);
     this.camera.setMode('orbit');
     this.store.getState().setScreen('results');
+    // The winner shows off with their victory animation while the camera circles them.
+    const winner = this.match?.results?.[0];
+    const entry = winner ? this.views.get(winner.id) : null;
+    if (entry?.vehicle.alive) entry.view.playVictory();
   }
 
   // ------------------------------------------------------------ simulation
@@ -343,7 +409,7 @@ export class Game {
     const entry = e.vehicleId ? this.views.get(e.vehicleId) : null;
     const vehicle = entry && entry.vehicle.alive ? entry.vehicle : null;
     this.effects.onEvent(e, vehicle, entry?.slot ?? 0);
-    this.combatView.onEvent(e, this.sim, this.paintOf);
+    this.combatView.onEvent(e, this.sim, this.paintOf, this.wreckOf);
     this.audio.onEvent(e, this);
     const mine = e.vehicleId === PLAYER_ID;
     switch (e.type) {
@@ -353,7 +419,7 @@ export class Game {
       case 'landed':
         if (!mine) break;
         this.camera.addTrauma(Math.min(0.35, e.airTime * 0.25));
-        if (e.airTime > 0.85) this.toast({ text: `BIG AIR  ${e.airTime.toFixed(1)}s`, tone: 'lime' });
+        if (e.airTime >= TRACKING.bigAirSeconds) this.toast({ text: `BIG AIR  ${e.airTime.toFixed(1)}s`, tone: 'lime' });
         if (e.airTime > 1.2) this.cheer(0.45);
         break;
       case 'driftStart':
@@ -497,7 +563,8 @@ export class Game {
       canvas.classList.remove('grabbing');
     };
     canvas.addEventListener('pointerdown', (e) => {
-      if (this.store.getState().screen !== 'title' || this.camera.mode !== 'orbit' || e.button > 0) return;
+      const screen = this.store.getState().screen;
+      if (e.button > 0 || !(screen === 'garage' || (screen === 'title' && this.camera.mode === 'orbit'))) return;
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: e.timeStamp };
       canvas.setPointerCapture(e.pointerId);
       this.camera.dragging = true;
@@ -505,7 +572,9 @@ export class Game {
     });
     canvas.addEventListener('pointermove', (e) => {
       if (!drag || e.pointerId !== drag.id) return;
-      this.camera.orbitDrag(e.clientX - drag.x, e.clientY - drag.y, Math.max(0.001, (e.timeStamp - drag.t) / 1000));
+      const dt = Math.max(0.001, (e.timeStamp - drag.t) / 1000);
+      if (this.store.getState().screen === 'garage') this.garage.drag(e.clientX - drag.x, dt);
+      else this.camera.orbitDrag(e.clientX - drag.x, e.clientY - drag.y, dt);
       drag.x = e.clientX;
       drag.y = e.clientY;
       drag.t = e.timeStamp;
@@ -548,7 +617,10 @@ export class Game {
     const ui = this.store.getState();
     this.cheer(1);
     const results = e.results.map((r) => ({ ...r, isPlayer: r.id === PLAYER_ID }));
-    ui.setResults({ standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name });
+    // XP, coins, missions and achievements: the profile is saved as soon as the match ends.
+    const report = this.session.report();
+    const rewards = report ? ui.recordMatch(report) : null;
+    ui.setResults({ standings: results, difficulty: this.session.difficulty, mode: this.session.mode.name, rewards });
     ui.setDeath(null);
     ui.showBanner({ text: 'FINISH', tone: 'orange', size: 'xl', duration: RESULTS_DELAY * 1000 });
     this.resultsTimer = RESULTS_DELAY;
@@ -585,12 +657,16 @@ export class Game {
     const paused = ui.screen === 'paused';
     const dt = paused ? 0 : frameDt;
     this.deniedTimer -= dt;
+    if (ui.screen === 'garage') {
+      this.renderGarage(frameDt);
+      return;
+    }
 
     for (const k of this.kartList) k.view.update(paused ? 1 : alpha, dt);
     const simTime = this.sim.time - (1 - alpha) * SIM_DT;
     // A stadium wave on the title, during the countdown and after the final whistle.
     const matchState = this.match?.state;
-    this.arenaView.setWave(ui.screen === 'title' || ui.screen === 'results' || matchState === 'countdown' || matchState === 'ended');
+    this.arenaView.setWave(ui.screen === 'title' || ui.screen === 'challenges' || ui.screen === 'results' || matchState === 'countdown' || matchState === 'ended');
     this.arenaView.update(dt, simTime, this.sim, this.player);
     const focus = this.focusEntry(ui.screen);
     const fp = this.camera.mode === 'death' ? this.camera.deathFocus : focus.view.root.position;
@@ -602,7 +678,7 @@ export class Game {
     this.confetti.update(dt);
     this.updateSpeedLines(dt, ui.screen);
     // On wide screens the title menu covers the left side: show the kart to its right.
-    this.camera.orbitShift = ui.screen === 'title' && this.renderer.width > this.renderer.height * 1.2 ? 2.6 : 0;
+    this.camera.orbitShift = (ui.screen === 'title' || ui.screen === 'challenges') && this.renderer.width > this.renderer.height * 1.2 ? 2.6 : 0;
     this.camera.update(paused ? 0 : frameDt, focus.view, focus.vehicle);
     this.labels.setVisible(this.labelsWanted && (ui.screen === 'playing' || ui.screen === 'paused'));
     this.labels.update(dt, this.renderer.camera, this.renderer.width, this.renderer.height, this.views, COMBAT.health.max);
@@ -617,13 +693,7 @@ export class Game {
       if (this.resultsTimer <= 0 && ui.screen === 'playing') this.showResults();
     }
 
-    this.fpsFrames += 1;
-    this.fpsTime += frameDt;
-    if (this.fpsTime >= 0.5) {
-      ui.setFps(Math.round(this.fpsFrames / this.fpsTime));
-      this.fpsFrames = 0;
-      this.fpsTime = 0;
-    }
+    this.countFps(frameDt);
     if (ui.screen !== 'playing') return;
     this.hudTimer += frameDt;
     if (this.hudTimer >= HUD_INTERVAL) {
@@ -636,6 +706,27 @@ export class Game {
     if (this.minimapTimer >= MINIMAP_INTERVAL) {
       this.minimapTimer = 0;
       this.drawMinimap();
+    }
+  }
+
+  /** The garage replaces the arena on screen; the background session keeps running unseen. */
+  renderGarage(frameDt) {
+    this.garage.update(frameDt);
+    if (!this.renderer.contextLost) {
+      this.renderer.adaptResolution(frameDt);
+      this.garage.render();
+    }
+    this.audio.update(frameDt, this, 'garage');
+    this.countFps(frameDt);
+  }
+
+  countFps(frameDt) {
+    this.fpsFrames += 1;
+    this.fpsTime += frameDt;
+    if (this.fpsTime >= 0.5) {
+      this.store.getState().setFps(Math.round(this.fpsFrames / this.fpsTime));
+      this.fpsFrames = 0;
+      this.fpsTime = 0;
     }
   }
 
@@ -783,6 +874,20 @@ export class Game {
       preset: this.renderer.preset.id,
       canvas: { width: this.renderer.renderer.domElement.width, height: this.renderer.renderer.domElement.height },
       audio: this.audio.telemetry(),
+      profile: this.profileTelemetry(),
+      garage: this.garage.telemetry(),
+      playerLook: this.views.get(PLAYER_ID)?.view.model.look ?? null,
+      victory: this.kartList.filter((k) => k.view.victory).map((k) => ({ id: k.vehicle.id, style: k.view.victory.style })),
+    };
+  }
+
+  profileTelemetry() {
+    const p = this.store.getState().profile;
+    const info = levelInfo(p.xp);
+    return {
+      xp: p.xp, level: info.level, coins: p.coins, equipped: { ...p.equipped }, owned: [...p.owned],
+      achievements: [...p.achievements], stats: { ...p.stats }, records: { ...p.records },
+      daily: p.daily, weekly: p.weekly,
     };
   }
 
@@ -817,6 +922,15 @@ export class Game {
       clearCooldowns() {
         game.player.loadout.cooldowns = {};
         game.player.loadout.lockout = 0;
+      },
+      /** Adds coins and XP to the saved profile (tests and debugging). */
+      grant({ coins = 0, xp = 0 } = {}) {
+        const ui = game.store.getState();
+        const p = ui.profile;
+        ui.setProfile(sanitizeProfile({ ...p, coins: p.coins + coins, xp: p.xp + xp }));
+      },
+      resetProfile() {
+        game.store.getState().setProfile(createProfile());
       },
       /** No bots are sent after the player (the match director stands down). */
       calmBots() {

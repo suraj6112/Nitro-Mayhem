@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
+import { COSMETIC_CATEGORIES, levelInfo } from '@nitro/shared';
 import { useGameStore } from './store.js';
+import { Coin, fmt } from './progression.jsx';
+
+const CATEGORY_SINGLE = Object.fromEntries(COSMETIC_CATEGORIES.map((c) => [c.id, c.single]));
 
 const ORDINAL = (n) => {
   const s = ['th', 'st', 'nd', 'rd'];
@@ -31,6 +35,76 @@ function Score({ value, delay }) {
   return <>{useCountUp(value, 900, delay).toLocaleString()}</>;
 }
 
+/** XP bar that fills from where the player was to where they are now. */
+function LevelBar({ before, after }) {
+  const from = levelInfo(before);
+  const to = levelInfo(after);
+  const pct = (i) => (i.max ? 100 : (i.into / i.needed) * 100);
+  const [shown, setShown] = useState({ level: from.level, pct: pct(from) });
+  useEffect(() => {
+    // Fill to the end of the old level first when the player levelled up.
+    const steps = to.level > from.level
+      ? [[650, { level: from.level, pct: 100 }], [1250, { level: to.level, pct: 0, jump: true }], [1350, { level: to.level, pct: pct(to) }]]
+      : [[650, { level: to.level, pct: pct(to) }]];
+    const timers = steps.map(([ms, s]) => setTimeout(() => setShown(s), ms));
+    return () => timers.forEach(clearTimeout);
+  }, [before, after]);
+  return (
+    <div className="rw-level">
+      <div className="level-badge"><span>LV</span>{shown.level}</div>
+      <div className="rw-bar"><div className={shown.jump ? 'jump' : ''} style={{ width: `${shown.pct}%` }} /></div>
+    </div>
+  );
+}
+
+/** What this match earned: XP, coins, mission progress, achievements, records and unlocks. */
+function Rewards({ rewards }) {
+  const xp = useCountUp(rewards.xp.total, 1000, 500);
+  const coins = useCountUp(rewards.coins.total, 1000, 650);
+  const levelUp = rewards.levelAfter > rewards.levelBefore;
+  const rows = [];
+  for (const u of rewards.unlocks) rows.push({ key: `u-${u.id}`, tone: 'unlock', tag: 'Unlocked', text: `${u.name} (${CATEGORY_SINGLE[u.category] ?? u.category})`, value: u.reason });
+  for (const a of rewards.achievements) rows.push({ key: `a-${a.id}`, tone: 'achievement', tag: 'Achievement', text: a.name, value: <><Coin />+{a.coins}</> });
+  for (const r of rewards.records) {
+    const v = r.id === 'longestAir' ? `${r.value.toFixed(1)}s` : fmt(r.value);
+    rows.push({ key: `r-${r.id}`, tone: 'record', tag: 'New record', text: r.label, value: v });
+  }
+  for (const m of rewards.missions) {
+    if (m.justDone) rows.push({ key: `m-${m.id}`, tone: 'done', tag: m.kind === 'daily' ? 'Daily done' : 'Weekly done', text: m.text, value: `+${m.xp} XP` });
+    else if (!m.done && m.progress > m.before) rows.push({ key: `m-${m.id}`, tone: 'mission', tag: m.kind === 'daily' ? 'Daily' : 'Weekly', text: m.text, value: `${fmt(m.progress)} / ${fmt(m.target)}` });
+  }
+  return (
+    <section className="rewards" aria-label="Rewards" data-testid="rewards">
+      <div className="rw-top">
+        <LevelBar before={rewards.xp.before} after={rewards.xp.after} />
+        <div className="rw-gain">
+          <span className="rw-xp">+{fmt(xp)} XP</span>
+          <span className="rw-coins"><Coin />+{fmt(coins)}</span>
+        </div>
+        {levelUp && <span className="rw-levelup">Level up!</span>}
+      </div>
+      {rows.length > 0 && (
+        <ul className="rw-list">
+          {rows.map((r, i) => (
+            <li key={r.key} className={`rw-row tone-${r.tone}`} style={{ '--delay': `${1000 + i * 90}ms` }}>
+              <span className="rw-tag">{r.tag}</span>
+              <span className="rw-text">{r.text}</span>
+              <span className="rw-value">{r.value}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <details className="rw-breakdown">
+        <summary>Breakdown</summary>
+        <div className="rw-parts">
+          <ul>{rewards.xp.parts.map((p) => <li key={p.label}><span>{p.label}</span><b>+{fmt(p.amount)} XP</b></li>)}</ul>
+          <ul>{rewards.coins.parts.map((p) => <li key={p.label}><span>{p.label}</span><b><Coin />+{fmt(p.amount)}</b></li>)}</ul>
+        </div>
+      </details>
+    </section>
+  );
+}
+
 /** Awards for the standout drivers of the match; each needs a real achievement to show. */
 function awardsFor(standings) {
   const best = (key) => standings.reduce((a, b) => (b[key] > a[key] ? b : a), standings[0]);
@@ -50,7 +124,7 @@ export default function ResultsScreen({ game }) {
   const results = useGameStore((s) => s.results);
   const busy = useGameStore((s) => s.busy);
   if (!results) return null;
-  const { standings, difficulty } = results;
+  const { standings, difficulty, rewards } = results;
   const me = standings.find((r) => r.isPlayer);
   const won = me?.rank === 1;
   const podium = PODIUM_ORDER.map((i) => standings[i]).filter(Boolean);
@@ -70,6 +144,7 @@ export default function ResultsScreen({ game }) {
 
         <div className="results-body">
           <div className="results-side">
+            {rewards && <Rewards rewards={rewards} />}
             <div className="podium" aria-label="Top three">
               {podium.map((r) => {
                 const delay = (3 - r.rank) * 140 + 150;

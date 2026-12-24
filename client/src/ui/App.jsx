@@ -7,6 +7,8 @@ import PauseMenu from './PauseMenu.jsx';
 import TouchControls from './TouchControls.jsx';
 import ResultsScreen from './ResultsScreen.jsx';
 import MobileGate from './MobileGate.jsx';
+import GarageScreen from './GarageScreen.jsx';
+import ChallengesScreen from './ChallengesScreen.jsx';
 
 // One tip shows while the game loads, worded for the controls the device has.
 const TIPS = {
@@ -154,7 +156,9 @@ export default function App({ game }) {
     <div className={`ui ui-${screen}`}>
       {screen === 'loading' && <LoadingScreen />}
       {screen === 'error' && <ErrorScreen />}
-      {screen === 'title' && <TitleScreen game={game} />}
+      {(screen === 'title' || screen === 'challenges') && <TitleScreen game={game} />}
+      {screen === 'challenges' && <ChallengesScreen game={game} />}
+      {screen === 'garage' && <GarageScreen game={game} />}
       {inGame && <Hud game={game} />}
       {screen === 'playing' && touchMode && <TouchControls game={game} />}
       {screen === 'paused' && <PauseMenu game={game} />}
