@@ -18,6 +18,10 @@ const AUTO_TURN = 0.28; // rad/s when nobody drags
 const WRECK_CYCLE = 3.4;
 const TRAIL_CYCLE = 3.2;
 const BG = '#070a18';
+const THUMB_W = 192;
+const THUMB_H = 144;
+// Item cards in these categories show a small 3D render of the kart wearing the item.
+export const THUMB_CATEGORIES = new Set(['body', 'spoiler', 'decal', 'driver']);
 
 function floorTexture() {
   const size = 1024;
@@ -92,8 +96,8 @@ export class GarageView {
     this.scene = scene;
     this.camera = new THREE.PerspectiveCamera(38, 1, 0.1, 120);
 
-    scene.add(new THREE.HemisphereLight('#9db8ff', '#0c1024', 0.9));
-    const key = new THREE.DirectionalLight('#ffffff', 2.4);
+    scene.add(new THREE.HemisphereLight('#9db8ff', '#0c1024', 0.35));
+    const key = new THREE.DirectionalLight('#ffffff', 1.5);
     key.position.set(-5, 9, -4);
     key.target.position.set(0, 0, 0);
     key.shadow.camera.left = -4;
@@ -105,12 +109,12 @@ export class GarageView {
     key.shadow.bias = -0.0006;
     scene.add(key, key.target);
     this.renderer.addShadowLight(key);
-    const fill = new THREE.DirectionalLight('#7fa8ff', 0.7);
+    const fill = new THREE.DirectionalLight('#7fa8ff', 0.35);
     fill.position.set(6, 4, 5);
     scene.add(fill);
-    const rimA = new THREE.PointLight('#19e3ff', 40, 16, 2);
+    const rimA = new THREE.PointLight('#19e3ff', 14, 16, 2);
     rimA.position.set(-4.5, 2.6, 4);
-    const rimB = new THREE.PointLight('#ff2bd6', 34, 16, 2);
+    const rimB = new THREE.PointLight('#ff2bd6', 12, 16, 2);
     rimB.position.set(4.5, 2.4, 3.5);
     scene.add(rimA, rimB);
 
@@ -134,14 +138,14 @@ export class GarageView {
     this.table.add(deck);
     const plate = new THREE.Mesh(
       new THREE.RingGeometry(TABLE_RADIUS * 0.82, TABLE_RADIUS * 0.84, 48),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color('#19e3ff').multiplyScalar(0.6) }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color('#19e3ff').multiplyScalar(0.3) }),
     );
     plate.rotation.x = -Math.PI / 2;
     plate.position.y = TABLE_TOP + 0.003;
     this.table.add(plate);
     const edge = new THREE.Mesh(
       new THREE.TorusGeometry(TABLE_RADIUS + 0.06, 0.035, 6, 72),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color('#19e3ff').multiplyScalar(2.2) }),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color('#19e3ff').multiplyScalar(1.3) }),
     );
     edge.rotation.x = -Math.PI / 2;
     edge.position.y = TABLE_TOP;
@@ -149,7 +153,7 @@ export class GarageView {
     const halo = new THREE.Mesh(
       new THREE.PlaneGeometry(TABLE_RADIUS * 3.4, TABLE_RADIUS * 3.4),
       new THREE.MeshBasicMaterial({
-        map: glowTexture(), color: new THREE.Color('#19b8ff').multiplyScalar(0.7), transparent: true,
+        map: glowTexture(), color: new THREE.Color('#19b8ff').multiplyScalar(0.28), transparent: true,
         blending: THREE.AdditiveBlending, depthWrite: false,
       }),
     );
@@ -338,15 +342,103 @@ export class GarageView {
     const previewW = Math.max(0.05, this.frame.right - this.frame.left) * w;
     const centre = ((this.frame.left + this.frame.right) / 2) * w;
     const tanHalf = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2));
-    const fitWide = (TABLE_RADIUS * 2.3) / (2 * tanHalf * (previewW / h));
-    const fitTall = 3.6 / (2 * tanHalf);
-    const dist = math.clamp(Math.max(fitWide, fitTall), 6, 16);
+    const fitWide = (TABLE_RADIUS * 3.1) / (2 * tanHalf * (previewW / h));
+    const fitTall = 4.6 / (2 * tanHalf);
+    const dist = math.clamp(Math.max(fitWide, fitTall), 7, 18);
     cam.aspect = w / h;
     cam.setViewOffset(w, h, w / 2 - centre, 0, w, h);
     cam.position.set(Math.sin(0.35) * dist * 0.94, dist * 0.36 + 0.4, Math.cos(0.35) * dist * 0.94);
     cam.lookAt(0, 0.75, 0);
     cam.updateProjectionMatrix();
     r.render(this.scene, cam);
+  }
+
+  // ------------------------------------------------------------ thumbnails
+
+  buildThumbs() {
+    const s = new THREE.Scene();
+    s.add(new THREE.HemisphereLight('#c8d8ff', '#1a2040', 1.2));
+    const key = new THREE.DirectionalLight('#ffffff', 1.7);
+    key.position.set(-3, 5, -4);
+    const rim = new THREE.DirectionalLight('#7fe9ff', 0.9);
+    rim.position.set(4, 2, 3);
+    s.add(key, rim);
+    this.thumbScene = s;
+    this.thumbCam = new THREE.PerspectiveCamera(30, THUMB_W / THUMB_H, 0.1, 50);
+    this.thumbTarget = new THREE.WebGLRenderTarget(THUMB_W, THUMB_H, { samples: 4 });
+    this.thumbTarget.texture.colorSpace = THREE.SRGBColorSpace;
+    this.thumbPixels = new Uint8Array(THUMB_W * THUMB_H * 4);
+    this.thumbCanvas = document.createElement('canvas');
+    this.thumbCanvas.width = THUMB_W;
+    this.thumbCanvas.height = THUMB_H;
+    this.thumbs = new Map();
+    this.clearColor = new THREE.Color();
+  }
+
+  /**
+   * A small picture (data URL) of the kart in a look, framed for the category: the
+   * whole kart, its tail for spoilers, the pilot's head for drivers. Cached.
+   */
+  thumbnail(look, category) {
+    const full = sanitizeLook(look);
+    const key = `${category}|${JSON.stringify(full)}`;
+    const hit = this.thumbs?.get(key);
+    if (hit) return hit;
+    if (this.renderer.contextLost) return null;
+    if (!this.thumbScene) this.buildThumbs();
+    const paint = getCosmetic(full.paint);
+    const model = createKartModel(this.cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
+    this.thumbScene.add(model.root);
+    const cam = this.thumbCam;
+    if (category === 'driver') {
+      cam.fov = 24;
+      cam.position.set(-0.75, 1.25, -1.7);
+      cam.lookAt(0, 0.78, 0.08);
+    } else if (category === 'spoiler') {
+      cam.fov = 30;
+      cam.position.set(2.9, 2.3, 4.2);
+      cam.lookAt(0, 0.45, 0.75);
+    } else {
+      cam.fov = 30;
+      cam.position.set(-3.6, 2.3, -3.85);
+      cam.lookAt(0, 0.0, 0);
+    }
+    cam.updateProjectionMatrix();
+
+    const gl = this.renderer.renderer;
+    const prevTarget = gl.getRenderTarget();
+    const prevAlpha = gl.getClearAlpha();
+    gl.getClearColor(this.clearColor);
+    gl.setRenderTarget(this.thumbTarget);
+    gl.setClearColor(0x000000, 0);
+    gl.clear();
+    gl.render(this.thumbScene, cam);
+    gl.readRenderTargetPixels(this.thumbTarget, 0, 0, THUMB_W, THUMB_H, this.thumbPixels);
+    gl.setRenderTarget(prevTarget);
+    gl.setClearColor(this.clearColor, prevAlpha);
+    model.dispose();
+
+    // WebGL rows run bottom-up, and soft edges come out premultiplied: fix both.
+    const ctx = this.thumbCanvas.getContext('2d');
+    const img = ctx.createImageData(THUMB_W, THUMB_H);
+    const row = THUMB_W * 4;
+    const src = this.thumbPixels;
+    for (let y = 0; y < THUMB_H; y++) {
+      const from = (THUMB_H - 1 - y) * row;
+      for (let i = 0; i < row; i += 4) {
+        const a = src[from + i + 3];
+        const k = a > 0 && a < 255 ? 255 / a : 1;
+        const o = y * row + i;
+        img.data[o] = Math.min(255, src[from + i] * k);
+        img.data[o + 1] = Math.min(255, src[from + i + 1] * k);
+        img.data[o + 2] = Math.min(255, src[from + i + 2] * k);
+        img.data[o + 3] = a;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const url = this.thumbCanvas.toDataURL('image/png');
+    this.thumbs.set(key, url);
+    return url;
   }
 
   telemetry() {

@@ -47,7 +47,7 @@ const STYLES = {
     const p = t % 2.8;
     if (p < 1.15) {
       const u = p / 1.15;
-      rig.position.y = Math.sin(Math.PI * u) * 1.9;
+      rig.position.y = Math.sin(Math.PI * u) * 1.5;
       rig.rotation.x = smooth(u) * Math.PI * 2;
     }
   },

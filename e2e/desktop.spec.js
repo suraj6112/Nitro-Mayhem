@@ -542,3 +542,146 @@ test('a gamepad fires abilities with B and cycles them with LB', async ({ page }
   expect(held.loadout.selected).toBe(2 % held.loadout.slots.length);
   await press(4, false);
 });
+
+// Phase 4: progression, garage and challenges.
+
+const profileOf = async (page) => (await telemetry(page)).profile;
+
+/** Ends a fresh Bot Battle on time and returns the results dialog. */
+async function finishBattle(page) {
+  await startBattle(page);
+  await page.evaluate(() => window.__nitro.game.debug.setTimeLeft(1.5));
+  const results = page.getByRole('dialog', { name: /Victory|Match over/ });
+  await expect(results).toBeVisible({ timeout: 8000 });
+  return results;
+}
+
+test('a match pays XP and coins, counts toward missions and is saved after a reload', async ({ page }) => {
+  const before = await profileOf(page);
+  expect(before).toMatchObject({ xp: 0, coins: 0, level: 1 });
+  expect(before.stats.matches ?? 0).toBe(0);
+  expect(before.daily.missions).toHaveLength(3);
+  expect(before.weekly.missions).toHaveLength(3);
+  await expect(page.getByTestId('profile-chip')).toContainText('1');
+
+  const results = await finishBattle(page);
+  const rewards = results.getByTestId('rewards');
+  await expect(rewards).toBeVisible();
+  const after = await profileOf(page);
+  expect(after.stats.matches).toBe(1);
+  // Every finished match pays something, win or lose.
+  expect(after.xp).toBeGreaterThan(0);
+  expect(after.coins).toBeGreaterThan(0);
+  await expect(rewards.locator('.rw-xp')).toHaveText(`+${after.xp.toLocaleString('en-US')} XP`, { timeout: 4000 });
+  await expect(rewards.locator('.rw-coins')).toContainText(`+${after.coins.toLocaleString('en-US')}`, { timeout: 4000 });
+  // "Play matches" style missions move with every match.
+  const progressed = [...after.daily.missions, ...after.weekly.missions].filter((m) => m.progress > 0);
+  expect(progressed.length).toBeGreaterThan(0);
+  await rewards.locator('summary', { hasText: 'Breakdown' }).click();
+  await expect(rewards.locator('.rw-parts li').first()).toBeVisible();
+  expectRenderedScene(expect, await shoot(page, 'desktop-results-rewards'));
+
+  await page.reload();
+  await waitForTitle(page);
+  const kept = await profileOf(page);
+  expect(kept.xp).toBe(after.xp);
+  expect(kept.coins).toBe(after.coins);
+  expect(kept.stats.matches).toBe(1);
+  expect(kept.daily).toEqual(after.daily);
+});
+
+test('garage: preview, buy and equip cosmetics, and the kart wears them after a reload', async ({ page }) => {
+  // Level 3 and enough coins for the Brawler body (1,200 coins from level 3).
+  await page.evaluate(() => window.__nitro.game.debug.grant({ coins: 1500, xp: 700 }));
+  const start = await profileOf(page);
+  expect(start.level).toBe(3);
+  expect(start.equipped.body).toBe('phantom');
+
+  await page.getByRole('button', { name: 'Garage' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'garage' && t.garage.active && t.garage.visible);
+  const garage = page.getByTestId('garage');
+  await expect(garage.getByRole('tab', { name: 'Bodies' })).toHaveAttribute('aria-selected', 'true');
+  await expect(garage.getByRole('option')).toHaveCount(4);
+  // The cards show small 3D renders of each body.
+  await expect(garage.locator('img.swatch-thumb')).toHaveCount(4);
+
+  // Selecting an item previews it on the turntable without buying it.
+  await garage.locator('[data-item="brawler"]').click();
+  await expect.poll(async () => (await telemetry(page)).garage.look.body).toBe('brawler');
+  expect((await profileOf(page)).equipped.body).toBe('phantom');
+  const action = garage.getByTestId('garage-action');
+  await expect(action).toHaveText('Buy · 1,200');
+  // A level-locked item cannot be bought.
+  await garage.locator('[data-item="comet"]').click();
+  await expect(action).toBeDisabled();
+  await expect(action).toHaveText('Reach level 8');
+
+  await garage.locator('[data-item="brawler"]').click();
+  await action.click();
+  await expect(garage.getByRole('status')).toContainText('Brawler bought and equipped');
+  await expect(action).toHaveText('Equipped');
+  const bought = await profileOf(page);
+  expect(bought.equipped.body).toBe('brawler');
+  expect(bought.owned).toContain('brawler');
+  expect(bought.coins).toBe(start.coins - 1200);
+
+  // Owned items equip for free; a default item is always owned.
+  await garage.locator('[data-item="phantom"]').click();
+  await expect(action).toHaveText('Equip');
+  await action.click();
+  await expect.poll(async () => (await profileOf(page)).equipped.body).toBe('phantom');
+  await garage.locator('[data-item="brawler"]').click();
+  await action.click();
+  await expect.poll(async () => (await profileOf(page)).equipped.body).toBe('brawler');
+
+  // Another category: the preview focuses on it and earned items say how to get them.
+  await garage.getByRole('tab', { name: 'Victory' }).click();
+  await expect.poll(async () => (await telemetry(page)).garage.focus).toBe('victory');
+  await garage.locator('[data-item="backflip"]').click();
+  await expect(garage.locator('.garage-detail-unlock')).not.toBeEmpty();
+
+  // Dragging the floor to the left turns the turntable back (it turns forward by itself).
+  const angle = (await telemetry(page)).garage.angle;
+  await page.mouse.move(440, 420);
+  await page.mouse.down();
+  await page.mouse.move(320, 420, { steps: 6 });
+  await page.mouse.up();
+  expect((await telemetry(page)).garage.angle - angle).toBeLessThan(-0.4);
+  expectRenderedScene(expect, await shoot(page, 'desktop-garage'));
+
+  await page.keyboard.press('Escape');
+  await waitForTelemetry(page, (t) => t.screen === 'title' && !t.garage.active);
+  await expect.poll(async () => (await telemetry(page)).playerLook?.body).toBe('brawler');
+
+  await page.reload();
+  await waitForTitle(page);
+  const kept = await profileOf(page);
+  expect(kept.equipped.body).toBe('brawler');
+  expect(kept.coins).toBe(bought.coins);
+  expect((await telemetry(page)).playerLook.body).toBe('brawler');
+});
+
+test('challenges show missions, achievements and career stats', async ({ page }) => {
+  await page.getByRole('button', { name: /^Challenges/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Challenges' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('region', { name: 'Daily missions' }).locator('li')).toHaveCount(3);
+  await expect(dialog.getByRole('region', { name: 'Weekly challenges' }).locator('li')).toHaveCount(3);
+  await expect(dialog.locator('.ch-reset').first()).toContainText(/New in \d/);
+  await shoot(page, 'desktop-challenges');
+
+  await dialog.getByRole('tab', { name: 'Achievements' }).click();
+  await expect(dialog.locator('.ch-summary')).toHaveText(/^0 of \d+ unlocked$/);
+  expect(await dialog.locator('li.ch-achievement').count()).toBeGreaterThanOrEqual(15);
+
+  await dialog.getByRole('tab', { name: 'Stats' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Career' })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Personal records' })).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await waitForTelemetry(page, (t) => t.screen === 'title');
+  await page.getByRole('button', { name: /^Challenges/ }).click();
+  await dialog.getByRole('button', { name: 'Back' }).click();
+  await expect(dialog).toBeHidden();
+});

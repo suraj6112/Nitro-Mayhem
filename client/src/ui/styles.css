@@ -1166,8 +1166,8 @@ kbd { display: inline-block; padding: 1px 8px; border: 1px solid var(--orange); 
   .title-settings .settings { grid-template-columns: 1fr 1fr; grid-template-rows: repeat(3, auto); grid-auto-flow: column; column-gap: 32px; }
   .title-settings .settings-divider { display: none; }
   .title-settings-actions { margin-top: 14px; }
-  /* Only the build tag is left in the footer: tuck it into the bottom-right corner. */
-  .title-footer { position: absolute; right: calc(20px + var(--safe-r)); bottom: calc(10px + var(--safe-b)); }
+  /* The footer has nothing left to show on short screens. */
+  .title-footer { display: none; }
 }
 
 /* ---------- Reduced motion ---------- */
@@ -1502,4 +1502,30 @@ kbd { display: inline-block; padding: 1px 8px; border: 1px solid var(--orange); 
 }
 @media (prefers-reduced-motion: reduce) {
   .rewards, .rw-row, .rw-levelup, .garage-panel, .challenges-panel, .title-profile { animation: fade-in 200ms ease-out both; animation-delay: 0ms; }
+}
+.swatch-thumb { width: 100%; max-width: 132px; aspect-ratio: 4 / 3; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0, 0, 0, 0.5)); }
+@media (max-width: 760px), (max-height: 520px) {
+  .swatch-thumb { max-width: 92px; }
+}
+.swatch-icon.wreck-confetti { color: var(--magenta); border-color: rgba(255, 43, 214, 0.4); background: rgba(255, 43, 214, 0.08); }
+.swatch-icon.wreck-plasma { color: #a77bff; border-color: rgba(167, 123, 255, 0.45); background: rgba(167, 123, 255, 0.1); }
+.swatch-icon.wreck-pixel { color: var(--cyan); border-color: rgba(25, 227, 255, 0.4); background: rgba(25, 227, 255, 0.08); }
+.swatch-icon.wreck-cryo { color: #bfe9ff; border-color: rgba(191, 233, 255, 0.45); background: rgba(191, 233, 255, 0.1); }
+.results-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+@media (max-height: 520px) {
+  .results-main { gap: 6px; }
+  .rw-list { max-height: 54px; }
+  .rewards .rw-breakdown { display: none; }
+}
+/* Short screens: podium and rewards on the left, the table on the right; the awards
+   give way so the whole results screen fits without scrolling. */
+@media (max-height: 520px) {
+  .results-body { grid-template-areas: 'podium table' 'rewards table'; align-items: start; row-gap: 8px; }
+  .results-side, .results-main { display: contents; }
+  .results-body .podium { grid-area: podium; }
+  .results-body .rewards { grid-area: rewards; }
+  .results-body .results-table-wrap { grid-area: table; }
+  .results-body .awards { display: none; }
+  .results-table th { white-space: nowrap; letter-spacing: 0.04em; padding: 2px 4px; }
+  .results-table td { padding: 2px 4px; }
 }

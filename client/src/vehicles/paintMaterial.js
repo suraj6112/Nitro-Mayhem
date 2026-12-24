@@ -9,7 +9,7 @@ export const FINISHES = {
   gloss: { roughness: 0.32, metalness: 0.18, envMapIntensity: 0.7, emissive: 0.12 },
   metallic: { roughness: 0.26, metalness: 0.62, envMapIntensity: 1.05, emissive: 0.1 },
   matte: { roughness: 0.82, metalness: 0.04, envMapIntensity: 0.22, emissive: 0.07 },
-  chrome: { roughness: 0.1, metalness: 0.95, envMapIntensity: 1.5, emissive: 0.05 },
+  chrome: { roughness: 0.16, metalness: 0.95, envMapIntensity: 0.95, emissive: 0.02 },
   neon: { roughness: 0.38, metalness: 0.1, envMapIntensity: 0.5, emissive: 0.6 },
 };
 

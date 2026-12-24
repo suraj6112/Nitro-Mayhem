@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
-  TRACKING, createInput, createProfile, getCosmetic, levelInfo, math, sanitizeProfile,
+  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, levelInfo, math, sanitizeProfile,
 } from '@nitro/shared';
 import { ArenaView } from '../arenas/ArenaView.js';
 import { GameAudio } from '../audio/GameAudio.js';
@@ -927,7 +927,7 @@ export class Game {
       grant({ coins = 0, xp = 0 } = {}) {
         const ui = game.store.getState();
         const p = ui.profile;
-        ui.setProfile(sanitizeProfile({ ...p, coins: p.coins + coins, xp: p.xp + xp }));
+        ui.setProfile(checkAchievements(sanitizeProfile({ ...p, coins: p.coins + coins, xp: p.xp + xp })).profile);
       },
       resetProfile() {
         game.store.getState().setProfile(createProfile());

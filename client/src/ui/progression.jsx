@@ -45,10 +45,19 @@ const ICON_PATHS = {
   victory: 'M7 3h10v5a5 5 0 0 1-10 0zM7 5H3a4 4 0 0 0 4 4M17 5h4a4 4 0 0 1-4 4M12 13v4M8 21h8l-1-4H9z',
 };
 
-export function CategoryIcon({ category }) {
+// Victory animations each get their own little picture.
+const VICTORY_PATHS = {
+  spin: 'M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4M8 19h8',
+  wheelie: 'M3 19l14-9M5 19a2 2 0 1 0 0.01 0M17 8a2 2 0 1 0 0.01 0M8 15l2-5h5',
+  bounce: 'M4 15h16M7 15v4M17 15v4M12 3v8M9 6l3-3 3 3M9 8l3 3 3-3',
+  donut: 'M12 5a7 7 0 1 0 7 7M19 5v7h-7M12 12h0.01',
+  flip: 'M6 15a6 6 0 1 1 12 0M18 15l2-3M18 15l-3-1M8 19h8',
+};
+
+export function CategoryIcon({ category, path }) {
   return (
     <svg className="cat-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d={ICON_PATHS[category] ?? ICON_PATHS.body} />
+      <path d={path ?? ICON_PATHS[category] ?? ICON_PATHS.body} />
     </svg>
   );
 }
@@ -78,6 +87,10 @@ export function ItemSwatch({ item }) {
       return <span className="swatch swatch-driver" style={{ '--body': item.body, '--eye': item.eye, '--joint': item.joint }}><i /></span>;
     case 'trail':
       return <span className={`swatch swatch-trail ${item.rainbow ? 'rainbow' : ''}`} style={{ '--a': item.boost, '--b': item.nitro }} />;
+    case 'wreck':
+      return <span className={`swatch swatch-icon cat-wreck wreck-${item.style}`}><CategoryIcon category="wreck" /></span>;
+    case 'victory':
+      return <span className="swatch swatch-icon cat-victory"><CategoryIcon category="victory" path={VICTORY_PATHS[item.style]} /></span>;
     default:
       return <span className={`swatch swatch-icon cat-${item.category}`}><CategoryIcon category={item.category} /></span>;
   }

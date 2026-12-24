@@ -144,7 +144,6 @@ export default function ResultsScreen({ game }) {
 
         <div className="results-body">
           <div className="results-side">
-            {rewards && <Rewards rewards={rewards} />}
             <div className="podium" aria-label="Top three">
               {podium.map((r) => {
                 const delay = (3 - r.rank) * 140 + 150;
@@ -173,6 +172,8 @@ export default function ResultsScreen({ game }) {
             )}
           </div>
 
+          <div className="results-main">
+          {rewards && <Rewards rewards={rewards} />}
           <div className="results-table-wrap">
             <table className="results-table">
               <thead>
@@ -206,6 +207,7 @@ export default function ResultsScreen({ game }) {
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
         <div className="results-actions">

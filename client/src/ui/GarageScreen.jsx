@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { COSMETIC_CATEGORIES, cosmeticsIn, getCosmetic } from '@nitro/shared';
+import { THUMB_CATEGORIES } from '../garage/GarageView.js';
 import { useGameStore } from './store.js';
 import { CategoryIcon, Coin, ItemSwatch, ProfileChip, itemAction, unlockText } from './progression.jsx';
 
@@ -26,6 +27,7 @@ export default function GarageScreen({ game }) {
   const [category, setCategory] = useState('body');
   const [selected, setSelected] = useState(() => ({ ...profile.equipped }));
   const [notice, setNotice] = useState(null);
+  const [thumbs, setThumbs] = useState({});
   const panel = useRef(null);
   const back = useRef(null);
 
@@ -40,6 +42,20 @@ export default function GarageScreen({ game }) {
   useEffect(() => {
     game.garage.setFocus(category);
   }, [game, category]);
+
+  // Small 3D renders for the cards, made after the tab has painted.
+  useEffect(() => {
+    if (!THUMB_CATEGORIES.has(category)) return undefined;
+    const frame = requestAnimationFrame(() => {
+      const out = {};
+      for (const it of items) {
+        const url = game.garage.thumbnail({ ...profile.equipped, [category]: it.id }, category);
+        if (url) out[it.id] = url;
+      }
+      setThumbs((t) => ({ ...t, ...out }));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [game, category, items, profile.equipped]);
 
   // The 3D preview fills the space the panel leaves free.
   useLayoutEffect(() => {
@@ -138,7 +154,9 @@ export default function GarageScreen({ game }) {
                 data-item={it.id}
                 onClick={() => choose(it.id)}
               >
-                <ItemSwatch item={it} />
+                {THUMB_CATEGORIES.has(category) && thumbs[it.id]
+                  ? <img className="swatch-thumb" src={thumbs[it.id]} alt="" draggable="false" />
+                  : <ItemSwatch item={it} />}
                 <span className="garage-item-name">{it.name}</span>
                 <span className={`garage-item-badge ${owned ? 'owned' : 'locked'}`}>
                   {a.price && <Coin />}

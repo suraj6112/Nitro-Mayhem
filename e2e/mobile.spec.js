@@ -33,7 +33,7 @@ test('title screen fits a landscape phone', async ({ page }) => {
   const vp = page.viewportSize();
   expect((await telemetry(page)).preset).toBe('medium');
   await settleAnimations(page);
-  for (const name of [/^Play/, 'Free Drive', 'Settings']) {
+  for (const name of [/^Play/, 'Garage', /^Challenges/, 'Free Drive', 'Settings']) {
     const box = await page.getByRole('button', { name }).boundingBox();
     expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
     expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
@@ -214,4 +214,43 @@ test('phones play fullscreen and landscape: leaving either pauses the match', as
   await expect(page.getByRole('dialog', { name: 'Turn your phone sideways' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Resume' }).tap();
   await expect.poll(screen).toBe('playing');
+});
+
+test('the garage and challenges fit a landscape phone and work by touch', async ({ page }) => {
+  const vp = page.viewportSize();
+  const inside = (box) => box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width + 1 && box.y + box.height <= vp.height + 1;
+  await page.evaluate(() => window.__nitro.game.debug.grant({ coins: 1000, xp: 400 }));
+
+  await page.getByRole('button', { name: 'Garage' }).tap();
+  await waitForTelemetry(page, (t) => t.screen === 'garage' && t.garage.visible);
+  const garage = page.getByTestId('garage');
+  await settleAnimations(page);
+  for (const locator of [garage.getByRole('button', { name: 'Back' }), garage.getByRole('tablist'), garage.getByTestId('garage-action')]) {
+    expect(inside(await locator.boundingBox())).toBe(true);
+  }
+  // The preview keeps the left side free of the panel, and the kart sits in it.
+  const panel = await garage.locator('.garage-panel').boundingBox();
+  expect(panel.x).toBeGreaterThan(vp.width * 0.4);
+  expect((await telemetry(page)).garage.frame.right).toBeLessThan(0.62);
+
+  await garage.getByRole('tab', { name: 'Paint' }).tap();
+  await garage.locator('[data-item="crimson"]').tap();
+  await expect(garage.getByTestId('garage-action')).toHaveText('Buy · 400');
+  await garage.getByTestId('garage-action').tap();
+  await expect.poll(async () => (await telemetry(page)).profile.equipped.paint).toBe('crimson');
+  expectRenderedScene(expect, await shoot(page, 'mobile-garage'));
+  await garage.getByRole('button', { name: 'Back' }).tap();
+  await waitForTelemetry(page, (t) => t.screen === 'title');
+
+  await page.getByRole('button', { name: /^Challenges/ }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Challenges' });
+  await expect(dialog).toBeVisible();
+  await settleAnimations(page);
+  await expect(dialog.getByRole('tab', { name: 'Stats' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Back' })).toBeInViewport({ ratio: 1 });
+  await shoot(page, 'mobile-challenges');
+  await dialog.getByRole('tab', { name: 'Achievements' }).tap();
+  await expect(dialog.locator('li.ch-achievement').first()).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back' }).tap();
+  await expect(dialog).toBeHidden();
 });
