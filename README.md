@@ -2,13 +2,13 @@
 
 A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
 
-**Current state: Phase 5, multiplayer, is done.** It waits for the owner's review before Phase 6. The game has three modes:
+**Current state: Phase 6, content expansion, is in progress.** Its first part, five vehicle classes, is done. The game has three modes:
 
 - **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
 - **Online Battle:** the same match against real players on the game server, by Quick Play or in a private room. Empty seats can hold bots, always tagged BOT.
 - **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
 
-There is one kart class, with four cosmetic bodies, and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
+There are five vehicle classes that drive differently, four cosmetic bodies, and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
 
 Phase 3 added the following:
 - Synthesised sound and music.
@@ -29,7 +29,11 @@ Phase 5 added the following:
 - Client prediction for your own kart, smooth interpolation for everyone else, and reconnection that keeps your seat.
 - Server-side input checks: rate limits, sequence checks, and removal of clients that flood or send garbage.
 
-Vehicle classes, more arenas and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+Phase 6 so far:
+- **Five vehicle classes:** Phantom, Speedster, Bulldozer, Hover Runner and Scrap Beast. Each has its own handling, speed, health and ramming, its own 3D kit, and unlocks with player level.
+- The garage opens on a Vehicles tab with six rating bars per class. Bots pick classes that suit their personality, and online every player drives the class they chose.
+
+More arenas, arena events, team modes and new abilities come next in Phase 6, and the portal SDK in Phase 7 (see [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ## Requirements
 
@@ -100,11 +104,27 @@ The preset test runs a bot battle with eight karts and prints frame rate, draw c
 
 **Free Drive:** no timer, no bots and no damage. Use it to practise driving. It earns no XP or coins.
 
+## Vehicle classes
+
+Every class is a side-grade: each is the best at something and pays for it elsewhere. Classes unlock with player level, never with coins. Cosmetics fit every class.
+
+| Class | Unlocks | Health | Top speed | Strengths | Weaknesses |
+| --- | --- | --- | --- | --- | --- |
+| Phantom | Start | 100 | 94 km/h | Fastest drift charge, sharp handling, good at everything | Best at no single stat but drifting |
+| Speedster | Level 2 | 94 | 106 km/h | Highest top speed | Wide turns, light: rams hurt it more and do less |
+| Bulldozer | Level 4 | 120 | 85 km/h | Rams deal 1.5× damage and it takes 0.7× from rams; heavy ram blade | Slowest to accelerate, widest turns, slow drift charge |
+| Hover Runner | Level 6 | 78 | 90 km/h | Tightest turning at any speed, floats on thrusters and glides further off jumps (lower gravity) | Lowest health, light, slides more |
+| Scrap Beast | Level 9 | 112 | 88 km/h | Quickest from a standstill, takes 0.9× damage from everything | Modest top speed and handling |
+
+The garage bars (1 to 5) are worked out from the real tuning numbers against the other classes, so they never disagree with how a kart drives. The numbers live in `shared/src/config/vehicles.js`.
+
+To compare the classes in bot matches, run `node shared/tools/balance.js [matches] [difficulty]` (default 20 matches on normal). It plays headless eight-kart matches, rotates every class through every seat, and prints each class's average place, win rate, score, takedowns, deaths, damage and falls.
+
 ## Progression
 
 - **XP and levels:** every finished Bot Battle or Online Battle pays XP, win or lose. Online, the server works out each player's result and rewards; they pay like Normal bots. More for takedowns, assists, damage, drifting and a high finish. Hard bots pay × 1.35, Easy × 0.75. Levels go up to 50.
 - **Coins:** paid by matches, missions and achievements. They only buy cosmetics. There is no real-money shop.
-- **Garage** (title screen): preview any item on a turntable, owned or not, then buy or equip it. Drag to turn the kart. Items unlock as free defaults, by level, with coins, or from achievements. Nothing in the garage changes how a kart drives.
+- **Garage** (title screen): the Vehicles tab picks the class you drive; a locked class can be looked at and compared. The other tabs preview any cosmetic on a turntable, owned or not, then buy or equip it. Drag to turn the kart. Cosmetics unlock as free defaults, by level, with coins, or from achievements, and they never change how a kart drives.
 - **Challenges** (title screen): three daily missions (new at local midnight), three weekly challenges (new on Monday), achievements with coin and item rewards, career stats and personal records.
 - **Results screen:** XP and coins earned, a level bar, mission progress, and any new achievements, records and unlocks. Breakdown lists every part of the reward. The winner's kart plays its victory animation.
 
@@ -206,7 +226,7 @@ All presets use dynamic resolution. Render resolution drops in steps when frames
 ```
 shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser APIs,
           so the game server runs the same physics.
-  src/config/      Balance data: kart tuning (vehicles.js), arena layouts (arenas/),
+  src/config/      Balance data: the vehicle classes (vehicles.js), arena layouts (arenas/),
                    abilities.js, combat.js (health, energy, respawn, scoring),
                    bots.js (difficulty, personalities, roster), match.js (modes),
                    progression.js (levels, rewards, missions, achievements),
@@ -225,6 +245,7 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
                    message types, room codes), codec.js (binary inputs and
                    snapshots), binary.js, names.js (guest names)
   test/            Vitest unit tests
+  tools/           balance.js: headless bot matches that compare the vehicle classes
 server/   The authoritative game server (Node, Colyseus)
   src/rooms/       BattleRoom (one room: seats, rounds, messages, snapshots) and
                    its synchronised state (state.js)
@@ -246,7 +267,7 @@ client/   The browser game (Vite, Three.js, React for menus, Zustand for UI stat
   src/arenas/      Arena visuals, the stadium (stadium.js: crowd, towers, drones)
                    and the city backdrop
   src/vehicles/    Kart model built from parts (parts/: chassis, bodies, spoilers,
-                   wheels, drivers), the paint and decal shader, boost trail
+                   wheels, drivers, class kits and hover pods), the paint and decal shader, boost trail
                    colours, victory animations
   src/garage/      The garage showroom scene, turntable and card thumbnails
   src/storage/     Saving and loading the player profile

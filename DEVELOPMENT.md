@@ -11,7 +11,7 @@ Last updated: 2026-12-24
 | 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **Done and tested** |
 | 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | **Done and tested** |
 | 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | **Done and tested**; waiting for the owner's review |
-| 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | Not started |
+| 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | **In progress.** 6.1 vehicle classes: done and tested. Next: 6.2 Volcano Core arena |
 | 7. Production Readiness | Performance, bug fixing, portal SDK, production builds, backend deployment docs, store metadata | Not started |
 
 ## Phase 1: completed features
@@ -459,6 +459,58 @@ Last updated: 2026-12-24
 - The server builds each player's report; the client adds it to the profile in the browser.
 - **Draws:** drivers level on score, takedowns, deaths and damage share the lower place, and a win needs at least one point. This applies to Bot Battle too.
 
+## Phase 6.1: completed features
+
+Phase 6 (content expansion) is built in parts:
+- 6.1 vehicle classes.
+- 6.2 four new arenas, one at a time. The first, Volcano Core, is shown to the owner before the other three.
+- 6.3 arena events with warnings.
+- 6.4 Team Battle, Core Capture and Lava Rush.
+- 6.5 new abilities.
+- 6.6 balancing and documentation.
+
+**Vehicle classes** (`shared/src/config/vehicles.js`)
+- Five classes. Each is a side-grade: the best at something, weaker elsewhere.
+
+  | Class | Unlocks | Health | Top speed | Character |
+  | --- | --- | --- | --- | --- |
+  | Phantom | Start | 100 | 94 km/h | The all-rounder: fastest drift charge, sharp handling |
+  | Speedster | Level 2 | 94 | 106 km/h | Fastest, light and low; wide turns, weak in rams |
+  | Bulldozer | Level 4 | 120 | 85 km/h | Rams deal 1.5× and take 0.7×; slowest start and widest turns |
+  | Hover Runner | Level 6 | 78 | 90 km/h | Tightest turns at any speed, lower gravity, glides; least health |
+  | Scrap Beast | Level 9 | 112 | 88 km/h | Quickest from a standstill, takes 0.9× damage |
+
+- Each class is derived from the Phantom's tuning and changes only what makes it different: size, mass, wheels, suspension, engine, steering, grip, drift charge, air control and gravity.
+- **Combat numbers per class:** health, damage taken, ram damage dealt and ram damage taken. `CombatSystem` applies them to every hit, ram and repair.
+- **Garage ratings** (1 to 5 for top speed, acceleration, handling, drift charge, armour and ram power) are computed from the tuning numbers against the other classes, so the bars cannot disagree with the driving.
+- Classes unlock with player level and cost no coins. The profile keeps the chosen class (`profile.vehicle`); a saved class that is unknown or still locked falls back to the Phantom.
+
+**Simulation**
+- `VehicleSim.setConfig` swaps a kart's class in place: it rebuilds the collider, mass, damping and gravity, and keeps health within the new maximum. Online seats change class this way when someone new sits in them.
+- Bots pick a class to suit their personality, three times in four (brawlers and tanks drive Bulldozers and Scrap Beasts, collectors and stuntmen Speedsters and Hover Runners), otherwise any class.
+- `MatchSession` takes the player's class and an optional fixed class for bots (tests use it).
+
+**Online**
+- The player's class goes to the server when joining a room. The server checks that the name is a real class, stores it in the seat (the room state carries it to every client), and simulates that kart with it.
+- Each client gives every seat's kart the same class, for its own prediction and for drawing the others.
+
+**Models** (`client/src/vehicles/parts/kits.js`)
+- Every class except the Phantom has a kit that sits on any body:
+  - Speedster: splitter, diffuser, fins, yellow chevrons.
+  - Bulldozer: ram blade with hazard stripes, hydraulic arms, roll cage, beacon, exhaust stack, side skirts.
+  - Hover Runner: four thruster pods instead of wheels, with pylons, tail fins and a rear thruster ring. The pods glow in the colour of the equipped wheels, lean instead of spinning, and the body bobs.
+  - Scrap Beast: bolted plates, spikes, grille, smokestacks, a scoop and a tow hook.
+- The body, pilot and kit scale with the class; the wheels sit at the class's mounts. Hover karts leave no skid marks.
+
+**Screens**
+- The garage opens on a new **Vehicles** tab: a 3D card for each class, its tagline and description, six rating bars, and Drive this, Driving or Unlocks at level N. A locked class can be looked at and compared.
+- Cosmetics are previewed on the class the player drives.
+- The HUD health bar, nameplates, damage smoke and bot decisions use each kart's own maximum health.
+- The results screen lists a class reached by levelling up among the unlocks.
+- The first body cosmetic is now called **Sharkfin**, so it is not confused with the Phantom class. Its id is unchanged, so saved profiles keep it.
+
+**Balance tool:** `node shared/tools/balance.js [matches] [difficulty]` plays headless eight-kart bot matches with every class rotated through every seat, and prints per class: average place, win rate, score, takedowns, deaths, damage dealt and taken, falls, abilities used and average speed.
+
 ## Decisions and deviations from the spec
 
 - **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
@@ -468,8 +520,12 @@ Last updated: 2026-12-24
 - **Audio is synthesised.** There are no recorded sound or music files: every sound and both music loops are generated in code, which keeps the download small and avoids licensing risk.
 - **Phones play fullscreen landscape.** The owner asked for it after the first phone test. The game asks for fullscreen; it does not trap a browser that refuses.
 - **A director sends bots after the player.** The spec does not ask for it. It was added because players felt alone in the arena.
-- **One kart class.** Vehicle classes with different handling come in Phase 6. Bots differ by look, personality and difficulty, not by vehicle.
-- **Phase 4 vehicles are cosmetic bodies.** The spec asks for unlockable vehicles in Phase 4 and vehicle classes in Phase 6. The four bodies (Phantom, Razor, Brawler, Comet) change only the look and share the same handling, so nothing bought is stronger (no pay-to-win). Phase 6 can give classes their own handling.
+- **Phase 4 vehicles are cosmetic bodies.** The spec asks for unlockable vehicles in Phase 4 and vehicle classes in Phase 6. The four bodies (Sharkfin, Razor, Brawler, Comet) change only the look, so nothing bought is stronger (no pay-to-win). Handling comes from the vehicle class (Phase 6).
+- **Vehicle classes are side-grades, unlocked by level (Phase 6).** No class is better overall, and coins cannot buy one. The spec lists the classes and their character; the exact numbers are ours.
+- **Bodies and classes combine.** Any body, spoiler or paint fits any class; the class adds its own kit (blade, pods, plates) on top. This keeps every cosmetic useful.
+- **The first body was renamed Sharkfin.** It was called Phantom, like the starter class. Only the shown name changed.
+- **The Hover Runner floats on four thruster rays.** It uses the same suspension model as wheels, with longer travel, small pads and lower gravity, so online prediction and the server need nothing new.
+- **Bots choose their class by personality** (three times in four). The spec does not say how bots pick.
 - **Progress is saved in the browser.** The spec asks for LocalStorage. There are no accounts yet, so progress does not move between browsers or devices.
 - **No real money.** Coins are earned only by playing. There is no shop for real money.
 - **On short phone screens the results hide the Awards row.** At 360 px height the podium, rewards and full table fit only without it.
@@ -501,18 +557,18 @@ Follow-ups:
 - Key rebinding UI. Bindings currently live in `client/src/config/controls.js`.
 - Read the game portal's current developer documentation before Phase 7 SDK work. It has not been read yet.
 - Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
+- Phase 6 still to do: 6.2 four arenas (Volcano Core first, for the owner's approval), 6.3 arena events, 6.4 Team Battle, Core Capture and Lava Rush, 6.5 new abilities, 6.6 balancing with `shared/tools/balance.js` once all of that is in. Online, Quick Play stays free-for-all with rotating arenas; the new modes go in private rooms and Bot Battle.
+- Balance the vehicle classes with real players. In bot matches the Hover Runner still leads and the Speedster trails (see the Phase 6.1 test results).
 - Win back frame rate on weak GPUs (known issue 1). The measured costs point at the searchlights and the damage smoke; Medium could drop or simplify them.
 - Balance the reward amounts and prices after real players have tried them. The numbers live in `shared/src/config/progression.js` and `cosmetics.js`.
 - Accounts and a server-side profile, with the portal SDK (Phase 7). Until then the server works out online rewards, but they are stored in the browser.
-- Host the game server. A Render Blueprint (`render.yaml`: free plan, Singapore, Node 22, health check) is ready, and the README has the steps.
-  - The owner creates the service from it on Render.
-  - The owner sets `VITE_SERVER_URL` in Vercel and redeploys the client.
-  - The free plan sleeps when nobody plays, so it is for testing only. Before launch: a paid instance type, and a region near most of the portal's players. A different region means a new service and a new client build.
+- The game server runs on Render from the Blueprint (`render.yaml`: free plan, Singapore, Node 22, health check). The owner created the service and set `VITE_SERVER_URL` in Vercel.
+  - The free plan sleeps after 15 minutes without players and takes about a minute to wake, so it is for testing only. Before launch: a paid instance type, and a region near most of the portal's players. A different region means a new service and a new client build.
 - Play online with real people on real networks and phones, and measure how many rooms one server process can hold.
 - Lag compensation for abilities: the server judges hits where karts are on the server, not where the shooter saw them.
 - An idea for the owner: rewarded ads that give coins could come with the portal SDK in Phase 7.
 
-Current phase: Phase 5, Multiplayer, is done and waits for the owner's review. Phase 6 (Content Expansion) does not start until it is confirmed.
+Current phase: Phase 6, Content Expansion. Part 6.1 (vehicle classes) is done and waits for the owner's review; 6.2 starts with the Volcano Core arena.
 
 ## Known issues
 
@@ -558,12 +614,72 @@ Current phase: Phase 5, Multiplayer, is done and waits for the owner's review. P
 15. **Progress lives in one browser.** Clearing the site's data, private windows, or another browser or device start a new profile. The player can also edit the save; offline this only affects them.
 16. **The garage runs at 40–44 FPS at 1280×720 on the development machine** (GT 610), with about 12.7k triangles and 52 draw calls. Landscape phone emulation ran it at 60 FPS.
 17. **On phones the Challenges lists scroll.** At 360 px height about two and a half missions fit per column.
-18. **Online karts look alike at first.** Everyone starts with the same default paint, so until players buy others their karts differ only by nameplate.
+18. **Online karts look alike at first.** Everyone starts with the same default paint, so until players buy others or unlock classes, their karts differ only by nameplate.
 19. **Abilities online fire a round trip late.** The server decides every ability use, and other karts are drawn 100 ms behind, so at high ping an orb aimed at a kart can miss on the server. This has not been tried with real players yet.
 20. **Reconnection needs 5 s in the room.** The client library only reconnects rooms it has been in for at least 5 s; a drop sooner ends with the Disconnected dialog. A player removed by the server is not reconnected.
 21. **The server is not load-tested.** Tests used up to two browsers, or a few Node clients, at once. One eight-kart room costs about 0.4 ms per step on the development machine; how many rooms one process holds is unmeasured.
 22. **One server, one region.** Players far from it see more delay. There is no region choice or server list.
 23. **The multiplayer client library adds about 80 KB** gzipped to the game code.
+24. **The server does not check class unlocks.** Unlocks live in the browser profile (issue 15), so a player who edits their save can drive a class above their level online. Every class is a side-grade, so this gives no clear advantage. It needs server-side profiles (Phase 7).
+25. **Class balance is measured with bots only.** In 60 bot matches the Hover Runner averaged place 4.04 and the Speedster 4.89 (4.5 is even). Bots favour some classes (tight turns help them aim), and real players may not. Final tuning is part 6.6.
+
+## Test results (2026-12-24, Phase 6.1)
+
+Environment: the same machine and browser as Phase 5.
+
+**Unit tests:** `npm test` passes all 162 tests in 11 files in about 30 s (139 in 10 files after Phase 5).
+- `shared/test/classes.test.js`, 15 new tests:
+  - Every class has a 5 somewhere in its ratings, and no class beats another in every stat. Unknown class names fall back to the Phantom.
+  - Every class settles level on flat ground with clearance under it; the Hover Runner rides highest and has lower gravity.
+  - Measured driving: the Speedster has the highest top speed, the Scrap Beast reaches 15 m/s first, the Bulldozer is slowest; the Hover Runner turns tightest and the Bulldozer widest; the Phantom charges a drift fastest.
+  - Changing class in place, also while the kart is out of play.
+  - Ram damage follows each class's numbers; the Scrap Beast takes less damage; repair stops at each class's maximum.
+  - Bots favour classes that suit them; a match session gives the player and bots their classes.
+  - A full headless match with mixed classes: no kart gets stuck, and every class deals damage and scores.
+- `shared/test/progression.test.js`, 4 new tests: classes unlock with level, choosing a locked or unknown class is refused, levelling up lists the class among the unlocks, and a saved class is checked on load.
+- `client/test/kartParts.test.js`, 3 new tests: every class kit builds clean geometry under 4,000 triangles, no kit part reaches into a wheel, and the hover pods take the wheel item's colours.
+- `server/test/room.test.js`, 1 new test: three players join a private room with Bulldozer, Hover Runner and a made-up class name. Every client sees the right class in each seat (the made-up one becomes a Phantom), the server simulates each kart with it (the Bulldozer has 120 health), and a client's prediction session gives every kart the same class.
+
+**Browser tests:** `npm run test:e2e` runs 35 tests: 24 desktop, 7 mobile and 4 online.
+- The full run took 5.0 minutes: 33 passed and 2 failed.
+  - "Sound starts on the first click" read the music one frame before it started. The test now waits for it.
+  - "Phones play fullscreen and landscape" lost the WebGL context (known issue 4).
+  - Run again three times each, both passed every time.
+- The preset test printed High 32 FPS, Medium 41 and Low 60.
+
+New and changed in Phase 6.1:
+
+| Project | Test |
+| --- | --- |
+| desktop | New. The garage opens on Vehicles with five 3D cards and six rating bars. A locked Bulldozer can be previewed (Unlocks at level 4, LV 4 badge, ram power 5 of 5). Level 9 unlocks every class; each shows its own model on the turntable. Choosing the Bulldozer is kept after a reload, and the next Bot Battle puts the player in it with 120 health while the bots bring at least three different classes. |
+| desktop | Changed. The garage cosmetics test now switches to the Bodies tab first. |
+| mobile | Changed. The garage test on a landscape phone picks the Speedster by touch, and the rating bars fit the screen. |
+
+Screenshots inspected during Phase 6.1: the garage at 1280×720 with each of the five classes, the phone garage on the Vehicles tab, and a Bot Battle from behind the Bulldozer with mixed bot classes.
+
+**Balance:** 60 headless matches on Normal with `shared/tools/balance.js`, every class in 96 seats. An even class would average place 4.5.
+
+| Class | Average place | Wins | Takedowns | Deaths |
+| --- | --- | --- | --- | --- |
+| Hover Runner | 4.04 | 17.7 % | 4.09 | 4.63 |
+| Scrap Beast | 4.24 | 15.6 % | 3.72 | 3.04 |
+| Phantom | 4.59 | 10.4 % | 3.57 | 3.68 |
+| Bulldozer | 4.74 | 11.5 % | 3.38 | 2.85 |
+| Speedster | 4.89 | 7.3 % | 3.20 | 3.94 |
+
+- The classes are 0.85 places apart; one class's average is uncertain by about ±0.25 place.
+- Before the last change the Hover Runner averaged 3.90 and the spread was 1.06. The first version of the classes had the Hover Runner at 3.13 and the Speedster at 5.78.
+- No class fell out of the arena in any match.
+
+**Build:** 2.11 MB gzipped in total (2.10 MB after Phase 5). The game code chunk is 199 KB.
+
+### Bugs found and fixed during Phase 6.1 testing
+
+- **Only the Phantom's garage card had a picture.** The cards looked their 3D pictures up under the class being browsed instead of their own class.
+- **Mixed bot classes changed the bot difficulty test.** Hard bots used fewer abilities than Normal ones in one seed, because the classes differed. The difficulty tests now give every bot the Phantom.
+- **The rating bars called the Phantom's handling 2 of 5.** The handling rating now counts tyre grip as well as turn rate.
+- **A class change kept the old collider's mass** until the next step, so the body weighed both. The mass is now recomputed when the class changes.
+- **The hover pods' glow disc faced down** and could not be seen from above. It is a flattened glowing ball now.
 
 ## Test results (2026-12-24, Phase 5)
 
