@@ -6,14 +6,14 @@ import { math } from '@nitro/shared';
 
 const cache = new Map();
 
-function makeCanvas(w, h) {
+export function makeCanvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return [c, c.getContext('2d')];
 }
 
-function toTexture(canvas, { repeat = true, srgb = true, anisotropy = 4 } = {}) {
+export function toTexture(canvas, { repeat = true, srgb = true, anisotropy = 4 } = {}) {
   const t = new THREE.CanvasTexture(canvas);
   if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
@@ -22,12 +22,12 @@ function toTexture(canvas, { repeat = true, srgb = true, anisotropy = 4 } = {}) 
   return t;
 }
 
-function cached(key, build) {
+export function cached(key, build) {
   if (!cache.has(key)) cache.set(key, build());
   return cache.get(key);
 }
 
-function speckle(ctx, w, h, count, rand, colors) {
+export function speckle(ctx, w, h, count, rand, colors) {
   for (let i = 0; i < count; i++) {
     ctx.fillStyle = colors[Math.floor(rand() * colors.length)];
     const s = rand() * 2 + 0.5;
@@ -152,8 +152,10 @@ export function rampTextures(kind = 'ramp') {
 }
 
 /** Scrolling chevrons for boost pads (additive, v points along the push direction). */
-export function boostPadTexture() {
-  return cached('boostPad', () => {
+export function boostPadTexture(tint = '#19e3ff') {
+  return cached(`boostPad-${tint}`, () => {
+    const t = new THREE.Color(tint);
+    const rgb = `${Math.round(t.r * 255)}, ${Math.round(t.g * 255)}, ${Math.round(t.b * 255)}`;
     const w = 128;
     const h = 256;
     const [c, ctx] = makeCanvas(w, h);
@@ -163,8 +165,8 @@ export function boostPadTexture() {
       const cy = 64 + i * 128;
       const g = ctx.createLinearGradient(0, cy - 40, 0, cy + 40);
       g.addColorStop(0, '#ffffff');
-      g.addColorStop(0.4, '#19e3ff');
-      g.addColorStop(1, 'rgba(25, 227, 255, 0.05)');
+      g.addColorStop(0.4, tint);
+      g.addColorStop(1, `rgba(${rgb}, 0.05)`);
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.moveTo(10, cy + 26); ctx.lineTo(64, cy - 30); ctx.lineTo(118, cy + 26);
@@ -270,14 +272,14 @@ export function glowTexture() {
   });
 }
 
-/** Hexagonal force-field pattern for the arena boundary. */
-export function forceFieldTexture() {
-  return cached('forcefield', () => {
+/** Hexagonal force-field pattern for the arena boundary (white lines when tinted by the material). */
+export function forceFieldTexture(stroke = 'rgba(25, 227, 255, 0.9)') {
+  return cached(`forcefield-${stroke}`, () => {
     const w = 256;
     const h = 222;
     const [c, ctx] = makeCanvas(w, h);
     ctx.clearRect(0, 0, w, h);
-    ctx.strokeStyle = 'rgba(25, 227, 255, 0.9)';
+    ctx.strokeStyle = stroke;
     ctx.lineWidth = 2;
     const r = 32;
     const dx = r * 1.5;
@@ -301,18 +303,28 @@ export function forceFieldTexture() {
   });
 }
 
-/** Holographic billboard with fictional in-world brands. */
-export function billboardTexture(variant) {
-  return cached(`billboard-${variant}`, () => {
+const BILLBOARDS = {
+  neon: [
+    { bg: ['#1a0638', '#ff2bd6'], title: 'NITRO', sub: 'MAYHEM', color: '#19e3ff' },
+    { bg: ['#03203a', '#19e3ff'], title: 'VOLTWAVE', sub: 'ENERGY CELLS', color: '#ffffff' },
+    { bg: ['#2a0a00', '#ff7a1a'], title: 'DRIFT', sub: 'OR DIE TRYING', color: '#fff3d6' },
+    { bg: ['#071a10', '#b6ff3b'], title: 'NEON', sub: 'CIRCUIT', color: '#eaffd0' },
+  ],
+  volcano: [
+    { bg: ['#2a0602', '#ff5a14'], title: 'NITRO', sub: 'MAYHEM', color: '#ffe08a' },
+    { bg: ['#1a0d06', '#ffb22a'], title: 'MAGMA', sub: 'GEOTHERMAL POWER', color: '#ffffff' },
+    { bg: ['#120406', '#ff3d1a'], title: 'HOT LAP', sub: 'MIND THE LAVA', color: '#fff3d6' },
+    { bg: ['#1c0a07', '#ff7a1a'], title: 'VOLCANO', sub: 'CORE', color: '#ffe8c0' },
+  ],
+};
+
+/** Holographic billboard with fictional in-world brands; `set` picks the arena's set. */
+export function billboardTexture(variant, set = 'neon') {
+  return cached(`billboard-${set}-${variant}`, () => {
     const w = 512;
     const h = 256;
     const [c, ctx] = makeCanvas(w, h);
-    const designs = [
-      { bg: ['#1a0638', '#ff2bd6'], title: 'NITRO', sub: 'MAYHEM', color: '#19e3ff' },
-      { bg: ['#03203a', '#19e3ff'], title: 'VOLTWAVE', sub: 'ENERGY CELLS', color: '#ffffff' },
-      { bg: ['#2a0a00', '#ff7a1a'], title: 'DRIFT', sub: 'OR DIE TRYING', color: '#fff3d6' },
-      { bg: ['#071a10', '#b6ff3b'], title: 'NEON', sub: 'CIRCUIT', color: '#eaffd0' },
-    ];
+    const designs = BILLBOARDS[set] || BILLBOARDS.neon;
     const d = designs[variant % designs.length];
     const g = ctx.createLinearGradient(0, 0, w, h);
     g.addColorStop(0, d.bg[0]);
@@ -377,19 +389,22 @@ export function bannerTexture() {
 }
 
 /** Scrolling news ticker under the billboards. Repeats horizontally. */
-export function tickerTexture() {
-  return cached('ticker', () => {
+export function tickerTexture(set = 'neon') {
+  return cached(`ticker-${set}`, () => {
     const w = 1024;
     const h = 64;
+    const volcano = set === 'volcano';
     const [c, ctx] = makeCanvas(w, h);
-    ctx.fillStyle = '#060a1c';
+    ctx.fillStyle = volcano ? '#140604' : '#060a1c';
     ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#19e3ff';
+    ctx.fillStyle = volcano ? '#ff7a1a' : '#19e3ff';
     ctx.fillRect(0, 0, w, 3);
     ctx.fillRect(0, h - 3, w, 3);
     ctx.font = 'italic 900 34px "Segoe UI", Arial, sans-serif';
     ctx.textBaseline = 'middle';
-    const items = [['NITRO MAYHEM', '#ff7a1a'], ['DRIFT HARD', '#19e3ff'], ['BOOST HARDER', '#ff2bd6'], ['OWN THE ARENA', '#b6ff3b']];
+    const items = volcano
+      ? [['NITRO MAYHEM', '#ffb22a'], ['FLOOR IS LAVA', '#ff5a14'], ['VENTS ERUPT', '#ffe08a'], ['CROSS FAST', '#ff7a1a']]
+      : [['NITRO MAYHEM', '#ff7a1a'], ['DRIFT HARD', '#19e3ff'], ['BOOST HARDER', '#ff2bd6'], ['OWN THE ARENA', '#b6ff3b']];
     const gap = w / items.length;
     items.forEach(([text, color], i) => {
       const x = i * gap + 18;
@@ -403,10 +418,12 @@ export function tickerTexture() {
 }
 
 /** Flowing energy chevrons for the wall conduits. Repeats horizontally. */
-export function conduitTexture() {
-  return cached('conduit', () => {
+export function conduitTexture(tint = '#19e3ff') {
+  return cached(`conduit-${tint}`, () => {
     const w = 256;
     const h = 32;
+    const t = new THREE.Color(tint);
+    const rgb = `${Math.round(t.r * 255)},${Math.round(t.g * 255)},${Math.round(t.b * 255)}`;
     const [c, ctx] = makeCanvas(w, h);
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, w, h);
@@ -414,8 +431,8 @@ export function conduitTexture() {
       const x = i * 64;
       // Each chevron fades in from its tail to a white-hot tip.
       const g = ctx.createLinearGradient(x, 0, x + 52, 0);
-      g.addColorStop(0, 'rgba(25,227,255,0)');
-      g.addColorStop(0.7, 'rgba(25,227,255,0.9)');
+      g.addColorStop(0, `rgba(${rgb},0)`);
+      g.addColorStop(0.7, `rgba(${rgb},0.9)`);
       g.addColorStop(1, 'rgba(255,255,255,1)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -428,7 +445,7 @@ export function conduitTexture() {
       ctx.closePath();
       ctx.fill();
     }
-    ctx.fillStyle = 'rgba(25,227,255,0.35)';
+    ctx.fillStyle = `rgba(${rgb},0.35)`;
     ctx.fillRect(0, 0, w, 2);
     ctx.fillRect(0, h - 2, w, 2);
     return toTexture(c);

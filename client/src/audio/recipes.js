@@ -139,6 +139,38 @@ export const RECIPES = {
     return end;
   },
   nearMiss: (a, o, t) => noise(a, o, t, { type: 'bandpass', freq: 2600, to: 600, glide: 0.3, q: 3, attack: 0.03, decay: 0.3, peak: 0.3 }),
+  // ------------------------------------------------------------- volcano
+  // Molten rock: a hiss with bubbling pops.
+  lavaSplash: (a, o, t) => Math.max(
+    noise(a, o, t, { type: 'highpass', freq: 2200, to: 900, glide: 0.5, attack: 0.01, decay: 0.6, peak: 0.32 }),
+    tone(a, o, t, { freq: 120, to: 50, glide: 0.2, decay: 0.25, peak: 0.3 }),
+    0.05 + crackle(a, o, t + 0.05, 6, 0.4, 0.12),
+  ),
+  lavaBurn: (a, o, t) => Math.max(
+    noise(a, o, t, { type: 'bandpass', freq: 3200, to: 1800, glide: 0.15, q: 1.2, decay: 0.16, peak: 0.16 }),
+    tone(a, o, t, { freq: 95, to: 70, glide: 0.1, decay: 0.12, peak: 0.12 }),
+  ),
+  // A vent about to blow: a deep rumble that swells.
+  ventRumble: (a, o, t) => Math.max(
+    noise(a, o, t, { type: 'lowpass', freq: 140, to: 320, glide: 1.8, q: 2, attack: 1.2, decay: 0.8, peak: 0.55 }),
+    tone(a, o, t, { type: 'sawtooth', freq: 38, to: 52, glide: 1.8, attack: 1.2, decay: 0.8, peak: 0.12, filter: 'lowpass', cutoff: 200 }),
+  ),
+  ventBlast: (a, o, t) => Math.max(
+    noise(a, o, t, { freq: 2400, to: 300, glide: 1.4, attack: 0.01, decay: 1.8, peak: 0.6 }),
+    tone(a, o, t, { freq: 70, to: 30, glide: 0.8, decay: 1.1, peak: 0.6 }),
+    0.15 + crackle(a, o, t + 0.15, 10, 1.2, 0.1),
+  ),
+  tileCrack: (a, o, t) => {
+    let end = 0;
+    for (let i = 0; i < 3; i++) end = Math.max(end, i * 0.07 + noise(a, o, t + i * 0.07, { type: 'bandpass', freq: 1800 - i * 400, q: 2, decay: 0.07, peak: 0.28 }));
+    return Math.max(end, tone(a, o, t, { freq: 160, to: 90, glide: 0.2, decay: 0.2, peak: 0.18 }));
+  },
+  tileFall: (a, o, t) => Math.max(
+    tone(a, o, t, { freq: 90, to: 35, glide: 0.5, decay: 0.6, peak: 0.4 }),
+    noise(a, o, t, { freq: 800, to: 200, glide: 0.5, decay: 0.55, peak: 0.3 }),
+    0.35 + noise(a, o, t + 0.35, { type: 'highpass', freq: 2000, to: 900, glide: 0.4, decay: 0.5, peak: 0.2 }),
+  ),
+
   respawn: (a, o, t) => Math.max(
     tone(a, o, t, { freq: 300, to: 1200, glide: 0.5, attack: 0.05, decay: 0.6, peak: 0.14 }),
     tone(a, o, t, { type: 'triangle', freq: 600, to: 2400, glide: 0.5, attack: 0.05, decay: 0.55, peak: 0.05 }),

@@ -106,6 +106,12 @@ export class GameRenderer {
     this.applyShadowSettings();
   }
 
+  removeShadowLight(light) {
+    this.shadowLights = this.shadowLights.filter((l) => l !== light);
+    light.shadow.map?.dispose();
+    light.shadow.map = null;
+  }
+
   setPreset(id) {
     const preset = GRAPHICS_PRESETS[id] || GRAPHICS_PRESETS.high;
     const shadowsChanged = this.preset && this.preset.shadows !== preset.shadows;

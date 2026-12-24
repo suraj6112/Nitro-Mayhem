@@ -14,7 +14,8 @@ const ACCENTS = { cyan: '#19e3ff', orange: '#ff7a1a', magenta: '#ff2bd6', lime: 
 
 /**
  * Renders an arena from the same data the physics uses, and animates its
- * moving parts from simulation time.
+ * moving parts from simulation time. This class draws Neon Circuit; other arenas
+ * extend it (see VolcanoView) and replace build() and update().
  */
 export class ArenaView {
   constructor(arena, gameRenderer) {
@@ -24,7 +25,13 @@ export class ArenaView {
     this.group.name = `arena-${arena.id}`;
     this.scene.add(this.group);
     this.time = 0;
+    this.gates = new Map();
+    this.movers = [];
+    this.build(gameRenderer);
+  }
 
+  build(gameRenderer) {
+    const arena = this.arena;
     this.mat = this.createMaterials();
     for (const key of ['panel', 'metal', 'hazard', 'crate']) {
       this.mat[key].envMap = gameRenderer.envMap;
@@ -49,6 +56,26 @@ export class ArenaView {
 
   setPreset(preset) {
     this.stadium.setPreset(preset);
+  }
+
+  /** Takes the arena out of the scene and frees its GPU memory (shared textures stay cached). */
+  dispose(gameRenderer) {
+    if (this.sun) gameRenderer.removeShadowLight(this.sun);
+    this.scene.remove(this.group);
+    const seen = new Set();
+    this.group.traverse((o) => {
+      if (o.geometry && !seen.has(o.geometry)) {
+        seen.add(o.geometry);
+        o.geometry.dispose();
+      }
+      for (const m of [].concat(o.material || [])) {
+        if (seen.has(m)) continue;
+        seen.add(m);
+        m.dispose();
+      }
+      if (o.isInstancedMesh) o.dispose();
+    });
+    this.group = null;
   }
 
   /** The crowd reacts to a big moment (1 = a takedown). */
@@ -354,7 +381,7 @@ export class ArenaView {
     this.group.add(mesh);
   }
 
-  buildBoostPads() {
+  buildBoostPads(accent = ACCENTS.cyan) {
     const parts = [];
     const frames = [];
     for (const pad of this.arena.boostPads) {
@@ -368,26 +395,27 @@ export class ArenaView {
       const hw = w / 2;
       const hl = l / 2;
       const corners = [[-hw, 0.05, -hl], [hw, 0.05, -hl], [hw, 0.05, hl], [-hw, 0.05, hl]].map((p) => new THREE.Vector3(...p).applyMatrix4(m).toArray());
-      for (let i = 0; i < 4; i++) frames.push(colorize(bar(corners[i], corners[(i + 1) % 4], 0.12), ACCENTS.cyan, 2.8));
+      for (let i = 0; i < 4; i++) frames.push(colorize(bar(corners[i], corners[(i + 1) % 4], 0.12), accent, 2.8));
     }
+    if (!parts.length) return;
     this.padMesh = new THREE.Mesh(merge(parts), this.mat.pad);
     this.padMesh.renderOrder = 2;
     this.padMesh.name = 'boost-pads';
     this.group.add(this.padMesh, new THREE.Mesh(merge(frames), this.mat.neon));
   }
 
-  buildGates() {
-    this.gates = new Map();
+  buildGates({ ring = ACCENTS.cyan, arcs = ACCENTS.orange } = {}) {
+    this.gateColor = ring;
     const ringGeo = new THREE.TorusGeometry(1, 0.055, 6, 48);
     const arcGeo = new THREE.TorusGeometry(1.14, 0.035, 4, 24, Math.PI / 2.2);
     const discGeo = new THREE.CircleGeometry(0.96, 32);
-    const arcMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ACCENTS.orange).multiplyScalar(2.4) });
+    const arcMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(arcs).multiplyScalar(2.4) });
     for (const gate of this.arena.gates) {
       const group = new THREE.Group();
       group.position.set(...gate.pos);
       group.rotation.y = gate.yaw;
       group.scale.setScalar(gate.radius);
-      const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ACCENTS.cyan).multiplyScalar(2) });
+      const ringMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(ring).multiplyScalar(2) });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       const spinner = new THREE.Group();
       for (let i = 0; i < 3; i++) {
@@ -397,11 +425,12 @@ export class ArenaView {
       }
       const disc = new THREE.Mesh(discGeo, this.mat.glow.clone());
       disc.material.opacity = 0.22;
+      disc.material.color.set(ring);
       // Beam down to the floor so the floating gate reads as anchored
       const beamHeight = Math.max(0.5, gate.pos[1] - gate.radius);
       const beam = new THREE.Mesh(
         new THREE.CylinderGeometry(0.05, 0.05, beamHeight / gate.radius, 6, 1, true),
-        new THREE.MeshBasicMaterial({ color: ACCENTS.cyan, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
+        new THREE.MeshBasicMaterial({ color: ring, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
       );
       beam.position.y = -1 - beamHeight / gate.radius / 2;
       group.add(ring, spinner, disc, beam);
@@ -505,29 +534,33 @@ export class ArenaView {
     this.tower = { group: tower, core, orbitA, orbitB };
   }
 
-  /** Animates the arena. simTime drives obstacles so they match physics exactly. */
-  update(dt, simTime, sim, player) {
-    this.time += dt;
+  /** Pads, moving obstacles and gates: the parts every arena animates the same way. */
+  updateCommon(dt, simTime, player) {
     const t = this.time;
     this.mat.pad.map.offset.y -= dt * 1.6;
-    this.mat.forceField.map.offset.x += dt * 0.02;
-    this.mat.forceField.map.offset.y += dt * 0.05;
-
     for (const m of this.movers) {
       moverPose(m.def, simTime, m.pose);
       m.group.position.set(m.pose.x, m.pose.y, m.pose.z);
       m.group.rotation.y = m.pose.yaw;
     }
-
     for (const g of this.gates.values()) {
       const cooling = player?.gateCooldowns.has(g.def.id);
       g.spinner.rotation.z += dt * (cooling ? 0.4 : 1.6);
       g.flash = Math.max(0, g.flash - dt * 2.5);
       const pulse = 1 + Math.sin(t * 3 + g.def.pos[0]) * 0.04 + g.flash * 0.35;
       g.ring.scale.setScalar(pulse);
-      g.ringMat.color.set(cooling ? '#2b4a66' : ACCENTS.cyan).multiplyScalar(cooling ? 1 : 2 + g.flash * 3);
+      g.ringMat.color.set(cooling ? '#4a3a2b' : this.gateColor).multiplyScalar(cooling ? 1 : 2 + g.flash * 3);
       g.disc.material.opacity = cooling ? 0.05 : 0.18 + g.flash * 0.5;
     }
+  }
+
+  /** Animates the arena. simTime drives obstacles so they match physics exactly. */
+  update(dt, simTime, sim, player) {
+    this.time += dt;
+    const t = this.time;
+    this.mat.forceField.map.offset.x += dt * 0.02;
+    this.mat.forceField.map.offset.y += dt * 0.05;
+    this.updateCommon(dt, simTime, player);
 
     if (this.tower) {
       const { core, orbitA, orbitB } = this.tower;

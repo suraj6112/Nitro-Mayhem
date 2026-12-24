@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BOT_DIFFICULTY_IDS, MATCH_MODES } from '@nitro/shared';
+import { ARENA_LIST, BOT_DIFFICULTY_IDS, MATCH_MODES } from '@nitro/shared';
 import { useGameStore } from './store.js';
 import ControlsCard from './ControlsCard.jsx';
 import SettingsPanel from './SettingsPanel.jsx';
@@ -55,6 +55,8 @@ export default function TitleScreen({ game }) {
   const playerName = useGameStore((s) => s.settings.playerName);
   const onlineError = useGameStore((s) => s.onlineError);
   const difficulty = useGameStore((s) => s.settings.botDifficulty);
+  const arenaId = useGameStore((s) => s.settings.arena);
+  const arena = ARENA_LIST.find((a) => a.id === arenaId) ?? ARENA_LIST[0];
   const update = useGameStore((s) => s.updateSettings);
   const busy = useGameStore((s) => s.busy);
   const daily = useGameStore((s) => s.profile.daily);
@@ -82,7 +84,7 @@ export default function TitleScreen({ game }) {
           >
             <span className="btn-label">{busy ? 'Loading…' : 'Play'}</span>
             <span className="btn-sub">
-              Bot Battle · {battle.bots} bots · {battle.duration / 60} min · {DIFFICULTY_LABEL[difficulty]}
+              Bot Battle · {arena.name} · {battle.bots} bots · {battle.duration / 60} min · {DIFFICULTY_LABEL[difficulty]}
             </span>
           </button>
           <button
@@ -124,6 +126,26 @@ export default function TitleScreen({ game }) {
             </button>
             {onlineError && !showRoom && <span className="online-error title-online-error" role="alert">{onlineError}</span>}
           </div>
+          <div className="setting-row difficulty-row arena-row">
+            <span className="setting-label">Arena</span>
+            <div className="segmented" role="radiogroup" aria-label="Arena">
+              {ARENA_LIST.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={arena.id === a.id}
+                  className={arena.id === a.id ? 'active' : ''}
+                  disabled={busy}
+                  title={a.blurb}
+                  data-arena={a.id}
+                  onClick={() => update({ arena: a.id })}
+                >
+                  {a.name}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="title-row">
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => game.openGarage()}>
@@ -151,7 +173,7 @@ export default function TitleScreen({ game }) {
         <ControlsCard />
         <div className="title-side">
           <div className="drag-hint" aria-hidden="true">Drag to look around</div>
-          <div className="build-tag">Phase 5 · Online</div>
+          <div className="build-tag">Phase 6 · Arenas</div>
         </div>
       </div>
 

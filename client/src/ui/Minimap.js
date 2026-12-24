@@ -2,6 +2,9 @@
  * Top-down minimap drawn on a 2D canvas: the arena layout is painted once, then
  * karts and ability pods are drawn over it a few times a second. North is up.
  */
+// Ground pieces: the dark background stands for the floor.
+const HIDDEN_STYLES = new Set(['floor', 'coreFloor', 'lavaBed', 'bank']);
+
 export class Minimap {
   constructor(arena) {
     this.arena = arena;
@@ -34,12 +37,19 @@ export class Minimap {
     c.save();
     c.translate(size / 2, size / 2);
     c.scale(s, s);
-    for (const p of this.arena.staticPieces) {
-      if (p.id === 'floor') continue;
+    const arena = this.arena;
+    // Lava first: everything that crosses it is drawn on top.
+    if (arena.lava) {
+      c.fillStyle = 'rgba(255, 84, 20, 0.6)';
+      for (const zn of arena.lava.zones) c.fillRect(zn.x0, zn.z0, zn.x1 - zn.x0, zn.z1 - zn.z0);
+    }
+    const wall = arena.theme.accent ? `${arena.theme.accent}cc` : 'rgba(25, 227, 255, 0.8)';
+    for (const p of arena.staticPieces) {
+      if (p.id === 'floor' || HIDDEN_STYLES.has(p.style)) continue;
       const [x, , z] = p.pos;
       if (p.type === 'cylinder') {
         if (p.radius < 0.9) continue;
-        c.fillStyle = p.style === 'coreTower' ? '#19e3ff' : 'rgba(141, 157, 204, 0.75)';
+        c.fillStyle = p.style === 'coreTower' ? '#19e3ff' : p.style === 'reactor' ? '#ff7a1a' : 'rgba(141, 157, 204, 0.75)';
         c.beginPath();
         c.arc(x, z, Math.max(1.4, p.radius), 0, Math.PI * 2);
         c.fill();
@@ -49,16 +59,35 @@ export class Minimap {
       c.save();
       c.translate(x, z);
       c.rotate(-(p.yaw || 0));
-      if (p.style === 'outerWall') c.fillStyle = 'rgba(25, 227, 255, 0.8)';
+      if (p.style === 'outerWall') c.fillStyle = wall;
       else if (p.style === 'platform') c.fillStyle = 'rgba(39, 54, 112, 0.95)';
+      else if (p.style === 'bridge') c.fillStyle = 'rgba(176, 150, 132, 0.85)';
+      else if (p.style === 'deck') c.fillStyle = 'rgba(110, 112, 124, 0.9)';
       else if (p.type === 'ramp') c.fillStyle = 'rgba(255, 122, 26, 0.55)';
       else if (p.style === 'rail') c.fillStyle = 'rgba(255, 122, 26, 0.8)';
       else c.fillStyle = 'rgba(141, 157, 204, 0.6)';
       c.fillRect(-w / 2, -l / 2, w, l);
       c.restore();
     }
+    for (const m of arena.movers) {
+      if (m.type !== 'lift') continue;
+      const [w, , l] = m.size;
+      c.fillStyle = 'rgba(255, 210, 26, 0.85)';
+      c.fillRect(m.pos[0] - w / 2, m.pos[2] - l / 2, w, l);
+    }
+    c.fillStyle = 'rgba(255, 170, 90, 0.8)';
+    for (const cr of arena.crumblers || []) {
+      for (const t of cr.tiles) c.fillRect(t.pos[0] - t.size[0] / 2, t.pos[2] - t.size[2] / 2 + 0.3, t.size[0], t.size[2] - 0.6);
+    }
+    c.fillStyle = 'rgba(255, 51, 51, 0.55)';
+    for (const v of arena.vents || []) {
+      c.beginPath();
+      c.arc(v.pos[0], v.pos[2], v.radius, 0, Math.PI * 2);
+      c.fill();
+    }
     c.fillStyle = 'rgba(255, 51, 85, 0.35)';
-    for (const m of this.arena.movers) {
+    for (const m of arena.movers) {
+      if (m.type === 'lift') continue;
       const [x, , z] = m.pivot || m.pos;
       const r = m.type === 'sweeper' ? m.armLength : m.amplitude + 3;
       c.beginPath();

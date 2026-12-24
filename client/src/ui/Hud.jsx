@@ -20,6 +20,8 @@ export const CAUSE_LABEL = {
   gravityFlip: 'Gravity Flip',
   electricTrail: 'Electric Trail',
   hazard: 'Hazard',
+  lava: 'Lava',
+  vent: 'Magma vent',
   fall: 'Fell out',
   debug: 'Test',
 };
@@ -345,7 +347,7 @@ export default function Hud({ game }) {
       <div className="hud-top-left">
         <div className="mode-chip">
           <span className="mode-name">{info.name.toUpperCase()}{combat ? ` · ${(info.sub ?? info.difficulty).toUpperCase()}` : ''}</span>
-          <span className="mode-arena">NEON CIRCUIT</span>
+          <span className="mode-arena">{(info.arena ?? 'Neon Circuit').toUpperCase()}</span>
         </div>
         {combat && <Scoreboard standings={hud.standings} compact={touchMode} />}
         {combat && touchMode && <KillFeed />}

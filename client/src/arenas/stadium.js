@@ -11,9 +11,29 @@ import { bannerTexture, conduitTexture } from '../rendering/textures.js';
 // Budget: everything animated runs on the GPU or touches a handful of objects, so the
 // whole stadium costs about a dozen draw calls and almost no CPU.
 
-const NEON = { cyan: '#19e3ff', magenta: '#ff2bd6', orange: '#ff7a1a', lime: '#b6ff3b', yellow: '#ffc21a' };
-const CROWD_COLORS = ['#19e3ff', '#19e3ff', '#ff2bd6', '#ff7a1a', '#b6ff3b', '#ffc21a', '#8a7bff', '#ffffff'];
-const BANNER_COLORS = [NEON.cyan, NEON.magenta, NEON.orange, NEON.lime];
+// Colours per arena. a and b are the main neon pair, c to e the accents; the rest are
+// the stands' surfaces, the robot fans and the drones.
+const PALETTES = {
+  neon: {
+    a: '#19e3ff', b: '#ff2bd6', c: '#ff7a1a', d: '#b6ff3b', e: '#ffc21a',
+    crowd: ['#19e3ff', '#19e3ff', '#ff2bd6', '#ff7a1a', '#b6ff3b', '#ffc21a', '#8a7bff', '#ffffff'],
+    banners: ['#19e3ff', '#ff2bd6', '#ff7a1a', '#b6ff3b'],
+    drones: ['#19e3ff', '#ff2bd6', '#ff7a1a', '#b6ff3b', '#19e3ff', '#ffc21a'],
+    robot: ['#5a6390', '#6d77a8', '#4f5884'],
+    rowA: '#1a2352', rowB: '#141c45', wall: '#0f1636', cap: '#1b2554', tower: '#141b40', head: '#262f5c', post: '#1d2652',
+    lens: '#e8fbff', hull: '#2a3566', strut: '#1d244c', rotor: '#1a2147', conduit: '#19e3ff',
+  },
+  volcano: {
+    a: '#ff7a1a', b: '#ff3d1a', c: '#ffd21a', d: '#ffb22a', e: '#ffe08a',
+    crowd: ['#ff7a1a', '#ff7a1a', '#ffb22a', '#ff3d1a', '#ffd21a', '#d8d2c8', '#9aa0b0', '#ffffff'],
+    banners: ['#ff7a1a', '#ffd21a', '#ff3d1a', '#ffb22a'],
+    drones: ['#ff7a1a', '#ffd21a', '#ff3d1a', '#ffb22a', '#ff7a1a', '#ffe08a'],
+    robot: ['#6e6862', '#86807a', '#5c5752'],
+    rowA: '#2b2421', rowB: '#221c1a', wall: '#1a1513', cap: '#2e2724', tower: '#221d1b', head: '#3a3330', post: '#2c2522',
+    lens: '#fff1d6', hull: '#3c3633', strut: '#2a2523', rotor: '#25201e', conduit: '#ff7a1a',
+  },
+};
+let P = PALETTES.neon;
 
 // The four straight sides. yaw turns local +z (outwards) to the side's outward
 // direction; local +x runs along the side.
@@ -93,10 +113,10 @@ function robotGeometry() {
   const body = new THREE.CylinderGeometry(0.24, 0.3, 0.74, 4, 1, true);
   body.rotateY(Math.PI / 4);
   body.translate(0, 0.37, 0);
-  part(body, '#5a6390');
+  part(body, P.robot[0]);
   const head = keepFaces(new THREE.BoxGeometry(0.4, 0.32, 0.36), ['px', 'nx', 'py', 'ny', 'nz']);
   head.translate(0, 0.98, 0);
-  part(head, '#6d77a8');
+  part(head, P.robot[1]);
   // The visor is a single quad on the face: a plane faces +z, so turn it round.
   const visor = new THREE.PlaneGeometry(0.32, 0.09);
   visor.rotateY(Math.PI);
@@ -105,7 +125,7 @@ function robotGeometry() {
   for (const s of [-1, 1]) {
     const arm = keepFaces(new THREE.BoxGeometry(0.11, 0.46, 0.11), ['px', 'nx', 'py', 'ny', 'nz']);
     arm.translate(s * 0.33, 0.62 - 0.23, 0);
-    part(arm, '#4f5884', { arm: s });
+    part(arm, P.robot[2], { arm: s });
   }
   const merged = merge(parts);
   return merged;
@@ -198,10 +218,10 @@ function buildStands(halfSize, poles, rand) {
         const z = front + (r + 0.5) * ROW_DEPTH;
         const row = new THREE.BoxGeometry(len, top + 0.5, ROW_DEPTH);
         row.translate(cx, (top - 0.5) / 2, z);
-        solid.push(colorize(bake(row, rot), r % 2 ? '#1a2352' : '#141c45'));
+        solid.push(colorize(bake(row, rot), r % 2 ? P.rowA : P.rowB));
         // Seat-row lights along each step edge
         const edgeZ = z - ROW_DEPTH / 2 - 0.02;
-        if (r % 2 === 0) neon.push(colorize(bake(bar([x0, top + 0.02, edgeZ], [x1, top + 0.02, edgeZ], 0.07), rot), NEON.cyan, 1.1));
+        if (r % 2 === 0) neon.push(colorize(bake(bar([x0, top + 0.02, edgeZ], [x1, top + 0.02, edgeZ], 0.07), rot), P.a, 1.1));
         // Fans on this row
         for (let x = x0 + 0.8; x < x1 - 0.6; x += SEAT_SPACING) {
           if (rand() > SEAT_FILL) continue;
@@ -212,7 +232,7 @@ function buildStands(halfSize, poles, rand) {
             x: world.x, y: world.y, z: world.z,
             yaw: side.yaw + (rand() - 0.5) * 0.5,
             scale: 0.92 + rand() * 0.18,
-            color: CROWD_COLORS[Math.floor(rand() * CROWD_COLORS.length)],
+            color: P.crowd[Math.floor(rand() * P.crowd.length)],
             phase: rand(),
           });
         }
@@ -221,16 +241,16 @@ function buildStands(halfSize, poles, rand) {
       const wallTop = topRow + 2.6;
       const wall = new THREE.BoxGeometry(len, wallTop + 0.5, 0.8);
       wall.translate(cx, (wallTop - 0.5) / 2, back + 0.4);
-      solid.push(colorize(bake(wall, rot), '#0f1636'));
-      neon.push(colorize(bake(bar([x0, wallTop, back], [x1, wallTop, back], 0.18), rot), NEON.magenta, 2.2));
-      neon.push(colorize(bake(bar([x0, topRow + 1.2, back - 0.02], [x1, topRow + 1.2, back - 0.02], 0.08), rot), NEON.cyan, 1.4));
+      solid.push(colorize(bake(wall, rot), P.wall));
+      neon.push(colorize(bake(bar([x0, wallTop, back], [x1, wallTop, back], 0.18), rot), P.b, 2.2));
+      neon.push(colorize(bake(bar([x0, topRow + 1.2, back - 0.02], [x1, topRow + 1.2, back - 0.02], 0.08), rot), P.a, 1.4));
       // End caps: stair towers at both ends of each segment
       for (const ex of [x0 - 0.4, x1 + 0.4]) {
         const cap = new THREE.BoxGeometry(0.8, wallTop + 1, back - front + 0.8);
         cap.translate(ex, (wallTop + 1 - 1) / 2, (front + back + 0.8) / 2);
-        solid.push(colorize(bake(cap, rot), '#1b2554'));
-        neon.push(colorize(bake(bar([ex, wallTop + 0.52, front], [ex, wallTop + 0.52, back + 0.8], 0.12), rot), NEON.orange, 2.4));
-        neon.push(colorize(bake(bar([ex, -0.5, front - 0.02], [ex, wallTop + 0.5, front - 0.02], 0.1), rot), NEON.cyan, 1.8));
+        solid.push(colorize(bake(cap, rot), P.cap));
+        neon.push(colorize(bake(bar([ex, wallTop + 0.52, front], [ex, wallTop + 0.52, back + 0.8], 0.12), rot), P.c, 2.4));
+        neon.push(colorize(bake(bar([ex, -0.5, front - 0.02], [ex, wallTop + 0.5, front - 0.02], 0.1), rot), P.a, 1.8));
       }
     }
   }
@@ -247,28 +267,28 @@ function buildTowers() {
     const z = sz * TOWER_OFFSET;
     const shaft = new THREE.CylinderGeometry(1.1, 2.6, 24, 4);
     shaft.rotateY(Math.PI / 4);
-    solid.push(colorize(bake(shaft, transform(x, 11.5, z)), '#141b40'));
+    solid.push(colorize(bake(shaft, transform(x, 11.5, z)), P.tower));
     // Neon on the four corner edges, in the colour of the tower's beam, so the towers
     // read against the dark skyline.
-    const edge = i % 2 ? NEON.magenta : NEON.cyan;
+    const edge = i % 2 ? P.b : P.a;
     for (const [cx, cz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
       const bottom = [x + cx * 2.6 * Math.SQRT1_2, -0.5, z + cz * 2.6 * Math.SQRT1_2];
       const top = [x + cx * 1.1 * Math.SQRT1_2, 23.4, z + cz * 1.1 * Math.SQRT1_2];
       neon.push(colorize(bar(bottom, top, 0.16), edge, 2.2));
     }
-    for (const [y, color] of [[6, NEON.magenta], [12, NEON.cyan], [18, NEON.magenta]]) {
+    for (const [y, color] of [[6, P.b], [12, P.a], [18, P.b]]) {
       const r = math.lerp(2.6, 1.1, (y + 0.5) / 24) * Math.SQRT1_2 * 2 + 0.12;
       const band = new THREE.BoxGeometry(r, 0.16, r);
       neon.push(colorize(bake(band, transform(x, y, z)), color, 2.4));
     }
     const deck = new THREE.BoxGeometry(4.6, 0.5, 4.6);
-    solid.push(colorize(bake(deck, transform(x, 23.6, z, Math.PI / 4)), '#1b2554'));
+    solid.push(colorize(bake(deck, transform(x, 23.6, z, Math.PI / 4)), P.cap));
     const rail = new THREE.BoxGeometry(4.7, 0.12, 4.7);
-    neon.push(colorize(bake(rail, transform(x, 23.92, z, Math.PI / 4)), NEON.orange, 2.6));
+    neon.push(colorize(bake(rail, transform(x, 23.92, z, Math.PI / 4)), P.c, 2.6));
     const head = new THREE.CylinderGeometry(0.9, 1.1, 1.4, 8);
-    solid.push(colorize(bake(head, transform(x, LAMP_HEIGHT, z)), '#262f5c'));
+    solid.push(colorize(bake(head, transform(x, LAMP_HEIGHT, z)), P.head));
     const lens = new THREE.CylinderGeometry(0.75, 0.75, 0.12, 8);
-    neon.push(colorize(bake(lens, transform(x, LAMP_HEIGHT + 0.75, z)), '#e8fbff', 3.2));
+    neon.push(colorize(bake(lens, transform(x, LAMP_HEIGHT + 0.75, z)), P.lens, 3.2));
     lamps.push(new THREE.Vector3(x, LAMP_HEIGHT + 0.8, z));
   });
   return { solid, neon, lamps };
@@ -285,13 +305,13 @@ function buildPosts(halfSize) {
     for (let x = -66; x <= 66; x += 12) {
       const post = new THREE.BoxGeometry(0.8, 5, 0.8);
       post.translate(x, 6.1, line);
-      solid.push(colorize(bake(post, rot), '#1d2652'));
+      solid.push(colorize(bake(post, rot), P.post));
       const cap = new THREE.BoxGeometry(1.0, 0.22, 1.0);
       cap.translate(x, 8.72, line);
-      neon.push(colorize(bake(cap, rot), NEON.cyan, 2.6));
+      neon.push(colorize(bake(cap, rot), P.a, 2.6));
       const band = new THREE.BoxGeometry(0.86, 0.1, 0.86);
       band.translate(x, 6.2, line);
-      neon.push(colorize(bake(band, rot), NEON.magenta, 2));
+      neon.push(colorize(bake(band, rot), P.b, 2));
       // Banner hanging on the arena side of the post
       const at = new THREE.Vector3(x, 6.6, line - 0.62).applyMatrix4(rot);
       banners.push({ pos: at, yaw: side.yaw + Math.PI });
@@ -327,7 +347,7 @@ transformed.x += sin(uTime * 1.6 + seed * 1.7) * 0.07 * hang;`);
   spots.forEach((s, i) => {
     q.setFromAxisAngle(UP, s.yaw);
     mesh.setMatrixAt(i, m.compose(s.pos, q, one));
-    mesh.setColorAt(i, c.set(BANNER_COLORS[i % BANNER_COLORS.length]).multiplyScalar(1.4));
+    mesh.setColorAt(i, c.set(P.banners[i % P.banners.length]).multiplyScalar(1.4));
   });
   return mesh;
 }
@@ -353,7 +373,7 @@ function createConduits(arena) {
     parts.push(bake(g, m));
   }
   const mat = new THREE.MeshBasicMaterial({
-    map: conduitTexture(), color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, blending: THREE.AdditiveBlending,
+    map: conduitTexture(P.conduit), color: new THREE.Color(1.5, 1.5, 1.5), transparent: true, blending: THREE.AdditiveBlending,
     depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
   });
   const mesh = new THREE.Mesh(merge(parts), mat);
@@ -417,7 +437,7 @@ function createSearchlights(lamps) {
   const length = 230;
   const geo = new THREE.CylinderGeometry(15, 0.7, length, 18, 1, true);
   geo.translate(0, length / 2, 0);
-  const mats = [beamMaterial(NEON.cyan), beamMaterial(NEON.magenta)];
+  const mats = [beamMaterial(P.a), beamMaterial(P.b)];
   const group = new THREE.Group();
   group.name = 'searchlights';
   const beams = lamps.map((lamp, i) => {
@@ -436,10 +456,10 @@ function droneGeometries() {
   const glow = [];
   const hull = new THREE.OctahedronGeometry(1, 0);
   hull.scale(1.1, 0.42, 1.5);
-  body.push(colorize(bake(hull), '#2a3566'));
+  body.push(colorize(bake(hull), P.hull));
   for (const [x, z] of [[1.15, 1.15], [-1.15, 1.15], [1.15, -1.15], [-1.15, -1.15]]) {
-    body.push(colorize(bar([0, 0, 0], [x, 0.05, z], 0.14), '#1d244c'));
-    body.push(colorize(bake(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 8), transform(x, 0.06, z)), '#1a2147'));
+    body.push(colorize(bar([0, 0, 0], [x, 0.05, z], 0.14), P.strut));
+    body.push(colorize(bake(new THREE.CylinderGeometry(0.42, 0.42, 0.12, 8), transform(x, 0.06, z)), P.rotor));
     const ring = new THREE.TorusGeometry(0.55, 0.09, 3, 12);
     ring.rotateX(Math.PI / 2);
     glow.push(colorize(bake(ring, transform(x, 0.12, z)), '#ffffff', 1.2));
@@ -459,7 +479,6 @@ const DRONE_PATHS = [
   { r: 55, rz: 30, h: 26, w: 0.1, ph: 5.2 },
   { r: 74, rz: 52, h: 34, w: -0.06, ph: 2.4 },
 ];
-const DRONE_LIGHTS = [NEON.cyan, NEON.magenta, NEON.orange, NEON.lime, NEON.cyan, NEON.yellow];
 
 function createDrones() {
   const { body, glow } = droneGeometries();
@@ -485,8 +504,8 @@ function createDrones() {
   beams.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   const c = new THREE.Color();
   for (let i = 0; i < n; i++) {
-    lights.setColorAt(i, c.set(DRONE_LIGHTS[i]));
-    beams.setColorAt(i, c.set(DRONE_LIGHTS[i]).lerp(new THREE.Color('#ffffff'), 0.35));
+    lights.setColorAt(i, c.set(P.drones[i]));
+    beams.setColorAt(i, c.set(P.drones[i]).lerp(new THREE.Color('#ffffff'), 0.35));
   }
   const group = new THREE.Group();
   group.add(bodies, lights, beams);
@@ -496,7 +515,11 @@ function createDrones() {
 // ------------------------------------------------------------------ stadium
 
 export class Stadium {
-  constructor(arena, poles) {
+  /** palette: 'neon' or 'volcano' (see PALETTES). */
+  constructor(arena, poles, palette = 'neon') {
+    // The builders below read the module palette; set it for this stadium.
+    P = PALETTES[palette] || PALETTES.neon;
+    this.palette = P;
     const rand = math.seededRandom(404);
     this.group = new THREE.Group();
     this.group.name = 'stadium';
@@ -580,7 +603,7 @@ export class Stadium {
       bodies.setMatrixAt(i, m);
       lights.setMatrixAt(i, m);
       const blink = (time * 0.9 + i * 0.37) % 1 < 0.08 ? 3 : 1;
-      lights.setColorAt(i, c.set(DRONE_LIGHTS[i]).multiplyScalar(1.6 * blink));
+      lights.setColorAt(i, c.set(this.palette.drones[i]).multiplyScalar(1.6 * blink));
       // The beam swings slowly as if scanning the track, and reaches the floor.
       e.set(Math.sin(time * 0.7 + i * 2.1) * 0.28, 0, Math.cos(time * 0.53 + i * 1.3) * 0.28);
       q.setFromEuler(e);

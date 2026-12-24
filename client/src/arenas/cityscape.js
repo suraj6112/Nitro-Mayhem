@@ -134,7 +134,7 @@ export function createSkyline(halfSize) {
  * userData: holders (one per billboard), spots (their positions) and ticker (the
  * ticker material, to scroll).
  */
-export function createBillboards(halfSize) {
+export function createBillboards(halfSize, set = 'neon', poleColor = '#141a33') {
   const group = new THREE.Group();
   const holders = [];
   const tickers = [];
@@ -144,7 +144,7 @@ export function createBillboards(halfSize) {
     { x: -(halfSize + 9), z: -26, yaw: Math.PI / 2 },
     { x: halfSize + 9, z: 26, yaw: -Math.PI / 2 },
   ];
-  const poleMat = new THREE.MeshStandardMaterial({ color: '#141a33', roughness: 0.5, metalness: 0.6 });
+  const poleMat = new THREE.MeshStandardMaterial({ color: poleColor, roughness: 0.5, metalness: 0.6 });
   spots.forEach((s, i) => {
     const holder = new THREE.Group();
     holder.position.set(s.x, 0, s.z);
@@ -152,7 +152,7 @@ export function createBillboards(halfSize) {
     holder.rotation.y = s.yaw;
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(26, 13),
-      new THREE.MeshBasicMaterial({ map: billboardTexture(i), color: new THREE.Color(1.6, 1.6, 1.6), side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: billboardTexture(i, set), color: new THREE.Color(1.6, 1.6, 1.6), side: THREE.DoubleSide }),
     );
     screen.position.y = 20;
     const frame = new THREE.Mesh(new THREE.BoxGeometry(27.4, 14.4, 0.6), poleMat);
@@ -169,7 +169,7 @@ export function createBillboards(halfSize) {
     holders.push(holder);
     group.add(holder);
   });
-  const tickerMat = new THREE.MeshBasicMaterial({ map: tickerTexture(), color: new THREE.Color(1.5, 1.5, 1.5), side: THREE.DoubleSide });
+  const tickerMat = new THREE.MeshBasicMaterial({ map: tickerTexture(set), color: new THREE.Color(1.5, 1.5, 1.5), side: THREE.DoubleSide });
   group.add(new THREE.Mesh(merge(tickers), tickerMat));
   group.name = 'billboards';
   group.userData = { holders, spots, ticker: tickerMat };

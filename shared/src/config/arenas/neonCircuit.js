@@ -264,6 +264,7 @@ const spawns = [
 export const NEON_CIRCUIT = Object.freeze({
   id: 'neon-circuit',
   name: 'Neon Circuit',
+  blurb: 'Neon stadium: sweeping arms, sliding blocks and jump platforms.',
   halfSize: 80,
   killY: -20,
   barrierResetDelay: 10,

@@ -40,7 +40,7 @@ export class Effects {
   emitterFor(vehicle) {
     let e = this.emitters.get(vehicle.id);
     if (!e) {
-      e = { smoke: [0, 0], drift: [0, 0], flame: [0, 0], status: [0], damage: [0, 0] };
+      e = { smoke: [0, 0], drift: [0, 0], flame: [0, 0], status: [0], damage: [0, 0], lava: [0, 0] };
       this.emitters.set(vehicle.id, e);
     }
     return e;
@@ -164,6 +164,24 @@ export class Effects {
       }
     }
 
+    // In lava: embers spit up round the kart and smoke pours off it.
+    if (vehicle.inLava) {
+      const embers = this.take(emit.lava, 0, 60, dt);
+      for (let n = 0; n < embers; n++) {
+        const a = rand() * Math.PI * 2;
+        this.sparks.spawn(p.x + Math.cos(a) * 1.1, p.y - 0.3, p.z + Math.sin(a) * 1.1,
+          lv.x * 0.3 + Math.cos(a) * 1.5, 3 + rand() * 4, lv.z * 0.3 + Math.sin(a) * 1.5,
+          { life: 0.45 + rand() * 0.3, size0: 0.3, size1: 0.05, r: 1, g: 0.45 + rand() * 0.3, b: 0.08, alpha: 1, gravity: -12, drag: 0.8 });
+      }
+      const puffs = this.take(emit.lava, 1, 22, dt);
+      for (let n = 0; n < puffs; n++) {
+        const shade = 0.16 + rand() * 0.1;
+        this.smoke.spawn(p.x + (rand() - 0.5) * 1.6, p.y, p.z + (rand() - 0.5) * 1.6,
+          lv.x * 0.2 + (rand() - 0.5), 2 + rand() * 1.5, lv.z * 0.2 + (rand() - 0.5),
+          { life: 1.3 + rand() * 0.6, size0: 0.9, size1: 3.6, r: shade * 1.2, g: shade, b: shade * 0.9, alpha: 0.7, drag: 1.2 });
+      }
+    }
+
     // Status sparks: electric slow (lime crackle) and scrambled steering (magenta swirl).
     const fx = vehicle.fx;
     if (fx.slow > 0 || fx.scramble > 0) {
@@ -192,7 +210,7 @@ export class Effects {
   /** Effects for one simulation event. `vehicle` is the kart the event is about (when there is one). */
   onEvent(e, vehicle, slot = 0) {
     const p = vehicle ? vehicle.currPos : null;
-    if (!p && ['landed', 'boostPad', 'driftEnd', 'gate', 'recovered', 'respawned'].includes(e.type)) return;
+    if (!p && ['landed', 'boostPad', 'driftEnd', 'gate', 'recovered', 'respawned', 'lavaEnter', 'ventLaunch'].includes(e.type)) return;
     switch (e.type) {
       case 'impact': {
         if (e.speed < 2.5) break;
@@ -230,6 +248,53 @@ export class Effects {
           speed: 7, up: 5, life: 0.6, size0: 0.35, size1: 0.05, r: 0.2, g: 0.9, b: 1, gravity: -16, drag: 0.8,
         });
         break;
+      case 'lavaEnter':
+        // A splash of molten rock where the kart went in.
+        this.burst(this.sparks, { x: p.x, y: p.y - 0.4, z: p.z }, 34, {
+          speed: 4, up: 7, life: 0.7, size0: 0.42, size1: 0.06, r: 1, g: 0.5, b: 0.1, gravity: -16, drag: 0.6,
+        });
+        this.burst(this.smoke, { x: p.x, y: p.y, z: p.z }, 12, {
+          speed: 2, up: 2.5, life: 1.4, size0: 1.2, size1: 4, r: 0.22, g: 0.18, b: 0.16, alpha: 0.75, drag: 1.4,
+        });
+        break;
+      case 'ventWarn': {
+        const at = e.pos;
+        this.burst(this.smoke, { x: at.x, y: at.y + 0.3, z: at.z }, 14, {
+          speed: 1.2, up: 2.4, life: 1.8, size0: 1.4, size1: 4.5, r: 0.3, g: 0.24, b: 0.22, alpha: 0.6, drag: 1,
+        });
+        break;
+      }
+      case 'ventErupt': {
+        const at = e.pos;
+        this.burst(this.sparks, { x: at.x, y: at.y + 0.5, z: at.z }, 90, {
+          speed: 5, up: 16, life: 1.3, size0: 0.55, size1: 0.08, r: 1, g: 0.55, b: 0.12, gravity: -14, drag: 0.4,
+        });
+        this.burst(this.smoke, { x: at.x, y: at.y + 1, z: at.z }, 30, {
+          speed: 2.5, up: 7, life: 2.6, size0: 2, size1: 7, r: 0.2, g: 0.16, b: 0.14, alpha: 0.75, drag: 0.9,
+        });
+        break;
+      }
+      case 'ventLaunch':
+        this.burst(this.sparks, { x: p.x, y: p.y, z: p.z }, 26, {
+          speed: 6, up: 6, life: 0.6, size0: 0.4, size1: 0.05, r: 1, g: 0.6, b: 0.15, gravity: -12, drag: 1,
+        });
+        break;
+      case 'tile': {
+        const at = e.pos;
+        if (e.state === 'cracking') {
+          this.burst(this.smoke, { x: at.x, y: at.y + 0.2, z: at.z }, 10, {
+            speed: 3, up: 0.8, life: 0.9, size0: 0.8, size1: 2.6, r: 0.42, g: 0.34, b: 0.3, alpha: 0.5, drag: 2.4,
+          });
+          this.burst(this.sparks, { x: at.x, y: at.y + 0.1, z: at.z }, 14, {
+            speed: 4, up: 2, life: 0.4, size0: 0.25, size1: 0.04, r: 1, g: 0.6, b: 0.2, gravity: -14, drag: 1,
+          });
+        } else if (e.state === 'falling') {
+          this.burst(this.sparks, { x: at.x, y: at.y - 0.6, z: at.z }, 40, {
+            speed: 5, up: 8, life: 0.8, size0: 0.45, size1: 0.06, r: 1, g: 0.48, b: 0.1, gravity: -16, drag: 0.5,
+          });
+        }
+        break;
+      }
       case 'recovered':
       case 'respawned':
         this.resetTracks(slot);

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getArena } from '@nitro/shared';
 import { isHandheld } from '../core/screenMode.js';
 import { useGameStore } from './store.js';
 import TitleScreen from './TitleScreen.jsx';
@@ -31,6 +32,7 @@ const TIPS = {
 
 function LoadingScreen() {
   const progress = useGameStore((s) => s.loadingProgress);
+  const arenaName = useGameStore((s) => getArena(s.settings.arena).name);
   const [tip] = useState(() => {
     const list = [...(isHandheld() ? TIPS.touch : TIPS.keys), ...TIPS.both];
     return list[Math.floor(Math.random() * list.length)];
@@ -42,7 +44,7 @@ function LoadingScreen() {
         <span className="logo-mayhem">MAYHEM</span>
       </div>
       <div className="loading-bar"><div style={{ width: `${Math.round(progress * 100)}%` }} /></div>
-      <div className="loading-label">Building Neon Circuit</div>
+      <div className="loading-label">Building {arenaName}</div>
       <p className="loading-tip">{tip}</p>
     </div>
   );

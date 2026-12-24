@@ -137,7 +137,8 @@ export class GameAudio {
         if (e.status === 'slow') a.play('zap', { pos: at(e.vehicleId) });
         break;
       case 'damage':
-        if (e.targetId === PLAYER_ID && e.amount > 0) a.play('damage');
+        // Lava burns in quick ticks: a sizzle, not a hit.
+        if (e.targetId === PLAYER_ID && e.amount > 0) a.play(e.cause === 'lava' ? 'lavaBurn' : 'damage');
         else if (e.amount === 0 && e.absorbed > 0) a.play('shieldHit', { pos: e.pos });
         if (e.sourceId === PLAYER_ID && e.targetId !== PLAYER_ID && (e.amount > 0 || e.absorbed > 0)) a.play('hitConfirm');
         break;
@@ -150,6 +151,19 @@ export class GameAudio {
         break;
       case 'respawned':
         a.play('respawn', { pos: e.pos, volume: mine ? 1 : 0.6 });
+        break;
+      case 'lavaEnter':
+        a.play('lavaSplash', { pos: at(e.vehicleId), volume: mine ? 1 : 0.6 });
+        break;
+      case 'ventWarn':
+        a.play('ventRumble', { pos: e.pos });
+        break;
+      case 'ventErupt':
+        a.play('ventBlast', { pos: e.pos });
+        break;
+      case 'tile':
+        if (e.state === 'cracking') a.play('tileCrack', { pos: e.pos });
+        else if (e.state === 'falling') a.play('tileFall', { pos: e.pos, volume: 0.8 });
         break;
       case 'countdown':
         a.play('countdown');

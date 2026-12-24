@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import {
   ABILITIES, COMBAT, DEFAULT_BOT_DIFFICULTY, LOCAL_FORWARD, MS_TO_KMH, MSG, MatchSession, NEON_CIRCUIT, PLAYER_ID, SIM_DT,
-  TRACKING, checkAchievements, createInput, createProfile, getCosmetic, getVehicleConfig, isRoomCode, levelInfo, loadRapier, math,
-  normalizeRoomCode, readSnapshot, sanitizeProfile,
+  TRACKING, checkAchievements, createInput, createProfile, getArena, getCosmetic, getVehicleConfig, isRoomCode, levelInfo, loadRapier,
+  math, normalizeRoomCode, readSnapshot, sanitizeProfile,
 } from '@nitro/shared';
-import { ArenaView } from '../arenas/ArenaView.js';
+import { createArenaView } from '../arenas/index.js';
 import { GameAudio } from '../audio/GameAudio.js';
 import { ChaseCamera } from '../camera/ChaseCamera.js';
 import { DEFAULT_KEY_BINDINGS } from '../config/controls.js';
@@ -77,6 +77,7 @@ export class Game {
     this.resultsTimer = 0;
     this.resultsDue = false;
     this.deniedTimer = 0;
+    this.lavaToastTimer = 0;
     this.camDir = new THREE.Vector3();
     this.paintOf = (id) => this.views.get(id)?.participant.paint ?? '#ffffff';
     this.wreckOf = (id) => this.views.get(id)?.view.wreckStyle ?? 'blast';
@@ -124,8 +125,7 @@ export class Game {
     this.renderer.onContextRestored = () => this.onGraphicsRestored();
     store.setLoading(0.25);
     await nextFrame();
-    this.arenaView = new ArenaView(NEON_CIRCUIT, this.renderer);
-    this.arenaView.setPreset(this.renderer.preset);
+    this.setArena(getArena(store.settings.arena));
     store.setLoading(0.5);
     await nextFrame();
     this.effects = new Effects(this.renderer.scene, this.renderer.preset);
@@ -133,7 +133,6 @@ export class Game {
     this.speedLines = new SpeedLines(this.renderer.scene);
     this.confetti = new Confetti(this.renderer.scene);
     this.labels = new WorldLabels(this.container);
-    this.minimap = new Minimap(NEON_CIRCUIT);
     this.camera = new ChaseCamera(this.renderer.camera, null);
     this.camera.shakeEnabled = store.settings.cameraShake;
     this.garage = new GarageView(this.renderer);
@@ -194,6 +193,8 @@ export class Game {
       this.arenaView.setPreset(GRAPHICS_PRESETS[settings.graphics]);
     }
     this.camera.shakeEnabled = settings.cameraShake;
+    // A new arena picked on the title shows behind it straight away.
+    if (settings.arena !== prev.arena && this.store.getState().screen === 'title' && !this.online) this.previewArena();
     if (settings.musicVolume !== prev.musicVolume || settings.sfxVolume !== prev.sfxVolume || settings.muted !== prev.muted) {
       this.audio.applySettings(settings);
     }
@@ -201,11 +202,39 @@ export class Game {
 
   // --------------------------------------------------------------- sessions
 
+  /** The arena picked on the title, for offline matches. */
+  get selectedArena() {
+    return getArena(this.store.getState().settings.arena);
+  }
+
+  /**
+   * Shows an arena: builds its view (and minimap) in place of the current one. Called
+   * on every session swap; does nothing when the arena is already the one shown.
+   */
+  setArena(arena) {
+    if (this.arenaView?.arena.id === arena.id) return;
+    this.arenaView?.dispose(this.renderer);
+    this.arenaView = createArenaView(arena, this.renderer);
+    this.arenaView.setPreset(this.renderer.preset);
+    const canvas = this.minimap?.canvas;
+    this.minimap = new Minimap(arena);
+    if (canvas) this.minimap.attach(canvas);
+  }
+
+  /** Swaps the title's background drive to the selected arena. */
+  previewArena() {
+    if (this.pending || this.session?.sim.arena.id === this.selectedArena.id) return;
+    // If the pick changed again while this one loaded, follow it.
+    this.runPending(() => this.loadSession('freeDrive')).then(() => {
+      if (this.store.getState().screen === 'title') this.previewArena();
+    });
+  }
+
   /** Builds a new session and swaps it in whole: the old one keeps running until the new one is ready. */
   async loadSession(mode, difficulty = DEFAULT_BOT_DIFFICULTY) {
     const { equipped: look, vehicle } = this.store.getState().profile;
     const session = await MatchSession.create({
-      arena: NEON_CIRCUIT, mode, seed: randomSeed(), difficulty, playerName: 'You',
+      arena: this.selectedArena, mode, seed: randomSeed(), difficulty, playerName: 'You',
       playerLook: look, playerPaint: getCosmetic(look.paint).color, playerVehicle: vehicle,
     });
     this.swapSession(session);
@@ -218,6 +247,7 @@ export class Game {
     this.views.clear();
     this.kartList = [];
     this.session = session;
+    this.setArena(session.sim.arena);
     session.participants.forEach((participant, slot) => {
       const vehicle = session.sim.vehicleById(participant.id);
       const entry = { vehicle, view: this.createKartView(vehicle, participant), slot, participant };
@@ -244,6 +274,7 @@ export class Game {
       online: !!session.online,
       sub: session.online ? (this.net?.state?.isPrivate ? 'Private room' : 'Quick Play') : session.difficulty,
       vehicle: session.player?.cfg.id,
+      arena: session.sim.arena.name,
     });
   }
 
@@ -311,9 +342,14 @@ export class Game {
     });
   }
 
+  /** True when the running session is the title's background drive in the selected arena (it can be reused). */
+  get freeDriveReady() {
+    return this.session?.mode.id === 'freeDrive' && !this.pending && this.session.sim.arena.id === this.selectedArena.id;
+  }
+
   startFreeDrive() {
     enterPlayMode();
-    if (this.session?.mode.id === 'freeDrive' && !this.pending) {
+    if (this.freeDriveReady) {
       this.player.reset();
       this.effects.clear();
       this.confetti.clear();
@@ -373,7 +409,7 @@ export class Game {
       this.store.getState().setHud(this.hudState());
       this.store.getState().setScreen('title');
     };
-    if (this.session?.mode.id === 'freeDrive' && !this.pending) {
+    if (this.freeDriveReady) {
       this.player.reset();
       this.effects.clear();
       this.confetti.clear();
@@ -684,6 +720,19 @@ export class Game {
       case 'recovered':
         if (mine) this.camera.snap(this.kartView, this.player);
         break;
+      case 'lavaEnter':
+        if (mine) {
+          this.camera.addTrauma(0.3);
+          if (this.lavaToastTimer <= 0) this.toast({ text: 'LAVA! GET OUT', tone: 'red', size: 'sm', duration: 900 });
+          this.lavaToastTimer = 3;
+        }
+        break;
+      case 'ventLaunch':
+        if (mine) {
+          this.camera.addTrauma(0.45);
+          this.toast({ text: 'ERUPTION!', tone: 'orange', size: 'sm', duration: 900 });
+        }
+        break;
       case 'ability':
         if (mine && (e.ability === 'shockwave' || e.ability === 'gravityFlip')) this.camera.addTrauma(0.3);
         break;
@@ -754,7 +803,8 @@ export class Game {
     if (total <= 0) return;
     if (e.amount > 0) target.view.flashHit();
     if (e.targetId === PLAYER_ID) {
-      this.camera.addTrauma(Math.min(0.6, 0.15 + total / 50));
+      // Lava burns in quick ticks: a light shake each, not a hit's.
+      this.camera.addTrauma(e.cause === 'lava' ? 0.05 : Math.min(0.6, 0.15 + total / 50));
       const source = e.sourceId && e.sourceId !== PLAYER_ID ? this.views.get(e.sourceId)?.vehicle : null;
       ui.flashDamage(source ? this.screenAngleTo(source.currPos) : null, e.amount === 0);
     } else if (e.sourceId === PLAYER_ID) {
@@ -871,6 +921,7 @@ export class Game {
     const paused = ui.screen === 'paused' && !this.online;
     const dt = paused ? 0 : frameDt;
     this.deniedTimer -= dt;
+    this.lavaToastTimer -= dt;
     if (ui.screen === 'garage') {
       this.renderGarage(frameDt);
       return;
