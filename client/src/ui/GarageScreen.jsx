@@ -10,6 +10,8 @@ import { CategoryIcon, Coin, ItemSwatch, ProfileChip, itemAction, unlockText, ve
 const TABS = [{ id: 'vehicle', name: 'Vehicles', single: 'Vehicle' }, ...COSMETIC_CATEGORIES];
 
 const NOTICE_MS = 2600;
+// A card's picture: a class card shows that class; a cosmetic card shows the item on the class driven.
+const thumbKey = (category, id, vehicle) => `${category}:${category === 'vehicle' ? id : vehicle}:${id}`;
 const FINISH_TEXT = { gloss: 'Gloss', metallic: 'Metallic', matte: 'Matte', chrome: 'Chrome', neon: 'Glowing neon' };
 const describe = (item) => item.description ?? (item.category === 'paint' ? `${FINISH_TEXT[item.finish] ?? 'Gloss'} finish.` : '');
 const FAIL_TEXT = {
@@ -65,7 +67,6 @@ export default function GarageScreen({ game }) {
     () => (category === 'vehicle' ? profile.equipped : { ...profile.equipped, [category]: item.id }),
     [profile.equipped, category, item.id],
   );
-  const thumbKey = (id) => `${category}:${shownVehicle}:${id}`;
 
   useEffect(() => {
     game.garage.setLook(preview, shownVehicle);
@@ -83,7 +84,7 @@ export default function GarageScreen({ game }) {
         const url = category === 'vehicle'
           ? game.garage.thumbnail(profile.equipped, category, it.id)
           : game.garage.thumbnail({ ...profile.equipped, [category]: it.id }, category, profile.vehicle);
-        if (url) out[`${category}:${category === 'vehicle' ? it.id : profile.vehicle}:${it.id}`] = url;
+        if (url) out[thumbKey(category, it.id, profile.vehicle)] = url;
       }
       setThumbs((t) => ({ ...t, ...out }));
     });
@@ -182,7 +183,7 @@ export default function GarageScreen({ game }) {
           {items.map((it) => {
             const a = isVehicle ? vehicleAction(profile, it) : itemAction(profile, it);
             const owned = a.state === 'equipped' || a.state === 'owned';
-            const thumb = THUMB_CATEGORIES.has(category) ? thumbs[thumbKey(it.id)] : null;
+            const thumb = THUMB_CATEGORIES.has(category) ? thumbs[thumbKey(category, it.id, profile.vehicle)] : null;
             return (
               <button
                 key={it.id}

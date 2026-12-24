@@ -269,6 +269,16 @@ test('the garage and challenges fit a landscape phone and work by touch', async 
   expect(panel.x).toBeGreaterThan(vp.width * 0.4);
   expect((await telemetry(page)).garage.frame.right).toBeLessThan(0.62);
 
+  // The vehicle classes come first; level 2 unlocks the Speedster.
+  await expect(garage.getByRole('tab', { name: 'Vehicles' })).toHaveAttribute('aria-selected', 'true');
+  await garage.locator('[data-item="speedster"]').tap();
+  await expect.poll(async () => (await telemetry(page)).garage.vehicle).toBe('speedster');
+  await expect(garage.getByTestId('vehicle-stats')).toBeInViewport({ ratio: 1 });
+  await expect(garage.getByTestId('garage-action')).toHaveText('Drive this');
+  await garage.getByTestId('garage-action').tap();
+  await expect.poll(async () => (await telemetry(page)).profile.vehicle).toBe('speedster');
+  expectRenderedScene(expect, await shoot(page, 'mobile-garage-vehicles'));
+
   await garage.getByRole('tab', { name: 'Paint' }).tap();
   await garage.locator('[data-item="crimson"]').tap();
   await expect(garage.getByTestId('garage-action')).toHaveText('Buy · 400');

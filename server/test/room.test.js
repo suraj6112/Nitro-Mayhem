@@ -1,9 +1,10 @@
 // The game server end to end: a real Colyseus server on a free port, and clients
 // using the same SDK, codec and prediction code as the browser.
 
+import { matchMaker } from '@colyseus/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
-  MSG, NEON_CIRCUIT, PHASES, PLAYER_ID, SIM_DT, createInput, encodeInputs, loadRapier, readSnapshot,
+  MSG, NEON_CIRCUIT, PHASES, PLAYER_ID, SIM_DT, VEHICLE_IDS, createInput, encodeInputs, loadRapier, readSnapshot,
 } from '@nitro/shared';
 import { NetClient } from '../../client/src/networking/NetClient.js';
 import { NetSession } from '../../client/src/networking/NetSession.js';
@@ -125,6 +126,48 @@ describe('game server', () => {
     expect(friend.snap.karts.filter((k) => k.active)).toHaveLength(2);
     await expect(join('joinPrivate', 'ZZZZZ', profile())).rejects.toThrow();
     await leave(host, friend, stranger);
+  });
+
+  it('everyone drives the class they chose, and every client sees it', async () => {
+    const hostProfile = { ...profile(), vehicle: 'bulldozer' };
+    const friendProfile = { ...profile(), vehicle: 'hover-runner' };
+    const oddProfile = { ...profile(), vehicle: '__proto__' };
+    const host = await join('createPrivate', hostProfile, true);
+    const code = host.room.state.code;
+    const friend = await join('joinPrivate', code, friendProfile);
+    const odd = await join('joinPrivate', code, oddProfile);
+    host.net.send(MSG.start);
+    await until(() => phaseOf(friend) === 'playing', 6000, 'match start');
+
+    const slotOf = (p, name) => [...p.room.state.seats].findIndex((s) => s.name === name);
+    const hostSlot = slotOf(friend, hostProfile.name);
+    const friendSlot = slotOf(friend, friendProfile.name);
+    const oddSlot = slotOf(friend, oddProfile.name);
+    // The room state carries each seat's class to every client.
+    expect(friend.room.state.seats[hostSlot].vehicle).toBe('bulldozer');
+    expect(host.room.state.seats[friendSlot].vehicle).toBe('hover-runner');
+    // An unknown class falls back to the starter kart.
+    expect(friend.room.state.seats[oddSlot].vehicle).toBe('phantom');
+    for (const s of friend.room.state.seats) {
+      expect(s.kind).not.toBe('empty');
+      expect(VEHICLE_IDS).toContain(s.vehicle);
+    }
+
+    // The server simulates each kart with its class.
+    const match = matchMaker.getLocalRoomById(code).match;
+    expect(match.vehicles[hostSlot].cfg.id).toBe('bulldozer');
+    expect(match.vehicles[hostSlot].maxHealth).toBe(120);
+    expect(match.vehicles[friendSlot].cfg.id).toBe('hover-runner');
+    match.seats.forEach((seat, i) => expect(match.vehicles[i].cfg.id).toBe(seat.vehicle));
+
+    // A client predicts its own kart and draws the others with the same classes.
+    const R = await loadRapier();
+    const session = new NetSession({ R, arena: NEON_CIRCUIT, net: friend.net, snap: friend.snap });
+    expect(session.player.cfg.id).toBe('hover-runner');
+    expect(session.vehicles[hostSlot].cfg.id).toBe('bulldozer');
+    session.participants.forEach((p, i) => expect(session.vehicles[i].cfg.id).toBe(p.vehicle));
+    session.dispose();
+    await leave(host, friend, odd);
   });
 
   it('a late joiner takes a bot\'s seat, and a bot takes over from someone who leaves', async () => {

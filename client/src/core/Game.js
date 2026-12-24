@@ -1078,7 +1078,9 @@ export class Game {
       groundedWheels: v.groundedWheels,
       upDot: v.upDot,
       alive: v.alive,
+      vehicle: v.cfg.id,
       health: v.health,
+      maxHealth: v.maxHealth,
       energy: v.energy,
       loadout: { slots: [...v.loadout.slots], selected: v.loadout.selected, cooldowns: { ...v.loadout.cooldowns } },
       fx: { ...v.fx },
@@ -1089,6 +1091,9 @@ export class Game {
         standings: this.session.mode.bots > 0 ? m.standings() : [],
       },
       karts: this.kartList.length,
+      kartClasses: this.kartList.map((k) => ({
+        id: k.vehicle.id, vehicle: k.vehicle.cfg.id, hover: k.view.model.hover, scale: k.view.model.scale,
+      })),
       aliveKarts: this.kartList.filter((k) => k.vehicle.alive).length,
       orbs: this.sim.abilities.orbs.length,
       trails: this.sim.abilities.trails.length,
@@ -1113,7 +1118,7 @@ export class Game {
     const p = this.store.getState().profile;
     const info = levelInfo(p.xp);
     return {
-      xp: p.xp, level: info.level, coins: p.coins, equipped: { ...p.equipped }, owned: [...p.owned],
+      xp: p.xp, level: info.level, coins: p.coins, vehicle: p.vehicle, equipped: { ...p.equipped }, owned: [...p.owned],
       achievements: [...p.achievements], stats: { ...p.stats }, records: { ...p.records },
       daily: p.daily, weekly: p.weekly,
     };

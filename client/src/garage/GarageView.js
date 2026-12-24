@@ -448,6 +448,7 @@ export class GarageView {
   telemetry() {
     return {
       active: this.active,
+      vehicle: this.cfg.id,
       look: this.look,
       focus: this.focus,
       visible: !!this.model?.root.visible,

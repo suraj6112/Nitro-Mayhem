@@ -600,6 +600,9 @@ test('garage: preview, buy and equip cosmetics, and the kart wears them after a 
   await page.getByRole('button', { name: 'Garage' }).click();
   await waitForTelemetry(page, (t) => t.screen === 'garage' && t.garage.active && t.garage.visible);
   const garage = page.getByTestId('garage');
+  // The garage opens on the vehicle classes; the cosmetics have their own tabs.
+  await expect(garage.getByRole('tab', { name: 'Vehicles' })).toHaveAttribute('aria-selected', 'true');
+  await garage.getByRole('tab', { name: 'Bodies' }).click();
   await expect(garage.getByRole('tab', { name: 'Bodies' })).toHaveAttribute('aria-selected', 'true');
   await expect(garage.getByRole('option')).toHaveCount(4);
   // The cards show small 3D renders of each body.
@@ -659,6 +662,72 @@ test('garage: preview, buy and equip cosmetics, and the kart wears them after a 
   expect(kept.equipped.body).toBe('brawler');
   expect(kept.coins).toBe(bought.coins);
   expect((await telemetry(page)).playerLook.body).toBe('brawler');
+});
+
+const CLASSES = ['phantom', 'speedster', 'bulldozer', 'hover-runner', 'scrap-beast'];
+
+test('garage: vehicle classes unlock with levels, show their stats, and the chosen class is driven in a match', async ({ page }) => {
+  expect((await profileOf(page)).vehicle).toBe('phantom');
+  await page.getByRole('button', { name: 'Garage' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'garage' && t.garage.active && t.garage.visible);
+  const garage = page.getByTestId('garage');
+  const action = garage.getByTestId('garage-action');
+  await expect(garage.getByRole('tab', { name: 'Vehicles' })).toHaveAttribute('aria-selected', 'true');
+  await expect(garage.getByRole('option')).toHaveCount(CLASSES.length);
+  await expect(garage.locator('img.swatch-thumb')).toHaveCount(CLASSES.length);
+  await expect(action).toHaveText('Driving');
+  await expect(garage.getByTestId('vehicle-stats').locator('.stat-row')).toHaveCount(6);
+  await expect(garage.getByTestId('garage-detail')).toContainText('Starter vehicle');
+
+  // A locked class can be looked at and compared, not driven.
+  await garage.locator('[data-item="bulldozer"]').click();
+  await expect.poll(async () => (await telemetry(page)).garage.vehicle).toBe('bulldozer');
+  await expect(action).toBeDisabled();
+  await expect(action).toHaveText('Unlocks at level 4');
+  await expect(garage.getByLabel('Ram power 5 of 5')).toBeVisible();
+  await expect(garage.getByLabel('Top speed 1 of 5')).toBeVisible();
+  await expect(garage.locator('[data-item="bulldozer"] .garage-item-badge')).toHaveText('LV 4');
+
+  // Level 9 unlocks every class; each one shows its own model on the turntable.
+  await page.evaluate(() => window.__nitro.game.debug.grant({ xp: 4100 }));
+  expect((await profileOf(page)).level).toBe(9);
+  for (const id of CLASSES) {
+    await garage.locator(`[data-item="${id}"]`).click();
+    await expect.poll(async () => (await telemetry(page)).garage.vehicle).toBe(id);
+    await expect(garage.locator(`[data-item="${id}"] .garage-item-badge`)).toHaveText(id === 'phantom' ? 'Driving' : 'Unlocked');
+    await page.waitForTimeout(250);
+    expectRenderedScene(expect, await shoot(page, `desktop-garage-${id}`));
+  }
+
+  await garage.locator('[data-item="bulldozer"]').click();
+  await expect(action).toHaveText('Drive this');
+  await action.click();
+  await expect(garage.getByRole('status')).toContainText('Bulldozer selected for your next match.');
+  await expect(action).toHaveText('Driving');
+  expect((await profileOf(page)).vehicle).toBe('bulldozer');
+  // Cosmetics are previewed on the class the player drives.
+  await garage.getByRole('tab', { name: 'Paint' }).click();
+  await expect.poll(async () => (await telemetry(page)).garage.vehicle).toBe('bulldozer');
+
+  await page.keyboard.press('Escape');
+  await waitForTelemetry(page, (t) => t.screen === 'title' && !t.garage.active);
+  await page.reload();
+  await waitForTitle(page);
+  expect((await profileOf(page)).vehicle).toBe('bulldozer');
+
+  // The match puts the player in the Bulldozer, with its tougher armour; bots bring their own classes.
+  await startBattle(page);
+  const t = await telemetry(page);
+  expect(t.vehicle).toBe('bulldozer');
+  expect(t.maxHealth).toBe(120);
+  expect(t.health).toBe(120);
+  expect(t.kartClasses.find((k) => k.id === 'player').vehicle).toBe('bulldozer');
+  for (const k of t.kartClasses) expect(CLASSES).toContain(k.vehicle);
+  expect(new Set(t.kartClasses.map((k) => k.vehicle)).size).toBeGreaterThan(2);
+  const hover = t.kartClasses.filter((k) => k.vehicle === 'hover-runner');
+  for (const k of hover) expect(k.hover).toBe(true);
+  await expect(page.getByLabel('Health 120')).toBeVisible();
+  expectRenderedScene(expect, await shoot(page, 'desktop-battle-classes'));
 });
 
 test('challenges show missions, achievements and career stats', async ({ page }) => {
