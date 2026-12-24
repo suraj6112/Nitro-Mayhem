@@ -8,8 +8,8 @@ Last updated: 2026-12-24
 | --- | --- | --- |
 | 1. Driving Prototype | Project setup, one kart, one arena, driving, drifting, camera, collisions, ramps, boost pads | **Done and tested** |
 | 2. Offline Combat | Seven bots, abilities, drift energy, health and destruction, scoring, a full three-minute match | **Done and tested** |
-| 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **Done and tested**; waiting for the owner's review |
-| 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | Not started |
+| 3. Visual Polish | Better models and arena art, animations, professional UI, sound effects | **Done and tested** |
+| 4. Progression | XP, coins, 3D garage, unlockables, missions and achievements | **Done and tested**; waiting for the owner's review |
 | 5. Multiplayer | Authoritative Colyseus server, matchmaking, private rooms, prediction, reconnects, anti-cheat | Not started |
 | 6. Content Expansion | More arenas, vehicle classes, abilities and modes; balancing | Not started |
 | 7. Production Readiness | Performance, bug fixing, portal SDK, production builds, backend deployment docs, store metadata | Not started |
@@ -339,6 +339,69 @@ Last updated: 2026-12-24
   - *Fix:* a match director in `MatchSession` keeps 1, 2 or 3 bots (Easy, Normal, Hard) sent after the player. A focused bot always knows where the player is.
   - *After the fix:* in the same browser check, bots reached the player within about 5 s, and again about 5 s after each respawn.
 
+## Phase 4: completed features
+
+**Player profile** (`shared/src/progression/`, `client/src/storage/profile.js`)
+- XP, level (1 to 50), coins, owned and equipped cosmetics, lifetime stats, personal records, achievements and the current missions.
+- Saved in the browser's LocalStorage under `nitro-mayhem:profile:v1`. A damaged or edited save is cleaned on load: unknown items, negative numbers and missing fields are fixed, and the default items are always owned.
+- Level n needs 300 + 60 × (n − 1) XP to reach the next level.
+
+**Match rewards** (`shared/src/config/progression.js`)
+- Only finished Bot Battles pay. Free Drive and quitting mid-match pay nothing.
+- Every finished match pays something, win or lose:
+  - XP: 100 for finishing, 25 per takedown, 10 per assist, up to 60 for damage, up to 50 for drift points, and 15–120 for the finishing place.
+  - Coins: 20 for finishing, 5 per takedown, 2 per assist, and 5–40 for the finishing place.
+  - Easy pays × 0.75, Normal × 1, Hard × 1.35.
+- A `MatchTracker` in `MatchSession` counts what the missions and achievements need: wins, top-3 finishes, level-3 drifts, big air, energy capsules, ability pods, near misses, energy gates, wins without being wrecked and takedown streaks.
+
+**Missions and achievements**
+- 3 daily missions from a pool of 12, new at local midnight.
+- 3 weekly challenges from a pool of 8, new on Monday at local midnight.
+- The draw is seeded by the date, so it stays the same all day.
+- 20 permanent achievements with coin rewards. Five of them also give a cosmetic that cannot be bought.
+- 7 personal records, such as most takedowns or longest air in one match.
+
+**Cosmetics** (`shared/src/config/cosmetics.js`): 58 items in 9 categories.
+
+| Category | Items | What changes |
+| --- | --- | --- |
+| Bodies | 4 | Phantom, Razor, Brawler and Comet: different shells on the same chassis |
+| Paint | 13 | Colour and finish: gloss, metallic, matte, chrome or glowing neon |
+| Wheels | 6 | Rim style, colours, tread; one has glowing rims |
+| Spoilers | 6 | From none to a jet wing with pods |
+| Decals | 7 | Stripes, checker, bolt, flames, claws and circuitry, drawn in the paint shader |
+| Drivers | 6 | Robot pilot heads and colours |
+| Boost trails | 6 | Exhaust flame colours for boost and nitro; one cycles through the rainbow |
+| Wrecks | 5 | The explosion when the kart is wrecked: blast, confetti, plasma, pixel, cryo |
+| Victory | 5 | The winner's animation on the results screen: spin jump, wheelie, hydraulics, donut, backflip |
+
+- How items unlock: 10 are free defaults, 15 unlock by level, 28 are bought with coins (200–2,000, some from a level), and 5 come from achievements.
+- Nothing changes how a kart drives. Every body and part has the same handling.
+- Bots wear random looks from the full catalogue, so players see items they can earn.
+
+**3D garage** (`client/src/garage/GarageView.js`, `client/src/ui/GarageScreen.jsx`)
+- A showroom scene of its own: a turntable under neon lights.
+- The kart turns by itself; drag to turn it and fling it.
+- Selecting an item previews it at once, owned or not. Leaving puts the equipped look back.
+- The preview shows each item off: wheels roll, the driver looks around, boost trails fire, wrecks explode on a loop, victory animations play.
+- Body, spoiler, decal and driver cards show small 3D renders of the kart; the other cards show colour swatches and icons.
+- The action button says what to do: Equip, Buy (with the price), "Reach level N" or "Earn <achievement>".
+- Esc or Back returns to the title. Equipped changes reach the player's kart straight away.
+
+**Challenges screen** (`client/src/ui/ChallengesScreen.jsx`)
+- Tabs for Missions (daily and weekly, with reset timers), Achievements (progress bars and rewards) and Stats (career totals and personal records).
+- The title's Challenges button shows how many daily missions are still open.
+
+**Results and title**
+- The results screen shows XP and coins counting up, a level bar that fills through a level-up, mission progress, completed missions, new achievements, new records and new unlocks. A Breakdown section lists every part of the reward.
+- The winner's kart plays its victory animation behind the results.
+- The title shows the level, XP bar and coins, and has Garage and Challenges buttons.
+
+**Kart model rebuilt from parts** (`client/src/vehicles/parts/`, `KartModel.js`, `paintMaterial.js`)
+- The kart is built from a shared chassis plus the chosen body, spoiler, wheels and driver.
+- Each combination is merged into three meshes (paint, trim, glow) and cached, so eight karts stay at about the same draw calls as before.
+- Paint finishes and decals come from one shader, shared by every kart.
+
 ## Decisions and deviations from the spec
 
 - **Drift is on Space, not Ctrl.** The spec puts drift on Ctrl. Holding Ctrl while pressing W closes the browser tab (Ctrl+W), and web pages cannot block that shortcut. Abilities use E, Q and 1–3 as the spec asks.
@@ -348,7 +411,11 @@ Last updated: 2026-12-24
 - **Audio is synthesised.** There are no recorded sound or music files: every sound and both music loops are generated in code, which keeps the download small and avoids licensing risk.
 - **Phones play fullscreen landscape.** The owner asked for it after the first phone test. The game asks for fullscreen; it does not trap a browser that refuses.
 - **A director sends bots after the player.** The spec does not ask for it. It was added because players felt alone in the arena.
-- **One kart class.** Only the Phantom exists until Phase 6, so bots differ by paint, personality and difficulty, not by vehicle.
+- **One kart class.** Vehicle classes with different handling come in Phase 6. Bots differ by look, personality and difficulty, not by vehicle.
+- **Phase 4 vehicles are cosmetic bodies.** The spec asks for unlockable vehicles in Phase 4 and vehicle classes in Phase 6. The four bodies (Phantom, Razor, Brawler, Comet) change only the look and share the same handling, so nothing bought is stronger (no pay-to-win). Phase 6 can give classes their own handling.
+- **Progress is saved in the browser.** The spec asks for LocalStorage. There are no accounts yet, so progress does not move between browsers or devices.
+- **No real money.** Coins are earned only by playing. There is no shop for real money.
+- **On short phone screens the results hide the Awards row.** At 360 px height the podium, rewards and full table fit only without it.
 - **Health repairs out of combat.** After 6 s without damage a kart repairs 5 health per second. This is an addition to the spec; it keeps matches moving.
 - **Nothing counts after the final whistle.** Karts may still coast and collide, but damage, eliminations and scoring stop when the timer ends.
 - **Enter also uses an ability.** It is an extra key beside E, for players who prefer the right hand.
@@ -368,8 +435,11 @@ Follow-ups:
 - Read the game portal's current developer documentation before Phase 7 SDK work. It has not been read yet.
 - Balance pass on abilities and bots after real players have tried them. The numbers live in `shared/src/config/`.
 - Win back frame rate on weak GPUs (known issue 1). The measured costs point at the searchlights and the damage smoke; Medium could drop or simplify them.
+- Balance the reward amounts and prices after real players have tried them. The numbers live in `shared/src/config/progression.js` and `cosmetics.js`.
+- Phase 5 should keep the profile on the server for online matches; a LocalStorage profile can be edited by the player.
+- An idea for the owner: rewarded ads that give coins could come with the portal SDK in Phase 7.
 
-Current phase: Phase 3, Visual Polish, is done and waits for the owner's review. Phase 4 (Progression) does not start until it is confirmed.
+Current phase: Phase 4, Progression, is done and waits for the owner's review. Phase 5 (Multiplayer) does not start until it is confirmed.
 
 ## Known issues
 
@@ -405,12 +475,78 @@ Current phase: Phase 3, Visual Polish, is done and waits for the owner's review.
 9. **Large physics download.** Rapier's compat build inlines its WebAssembly: 1.67 MB gzipped of the 1.96 MB total. The non-compat build with a separate `.wasm` file would save roughly 1 MB, but it needs a Vite WebAssembly plugin.
 10. **Head-on wall crashes stop the kart dead.** Full-speed head-on hits stop the kart instead of bouncing it. This was not changed in Phase 2.
 11. **Touch-screen laptops start on Medium.** Touch detection treats them like tablets. Players can change the preset.
-12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Damage from the cheat shows as "Test" in the kill feed. The game is offline, so this only affects the person using it. Remove it or lock it down before Phase 5 multiplayer.
+12. **The `?debug` URL flag works in production builds.** It exposes `window.__nitro` and, since Phase 2, test cheats such as `game.debug.damagePlayer` and `give`. Since Phase 4 it can also grant coins and XP (`grant`) and reset the profile (`resetProfile`). Damage from the cheat shows as "Test" in the kill feed. The game is offline, so this only affects the person using it. Remove it or lock it down before Phase 5 multiplayer.
 13. **Playwright browser mismatch.** Playwright 1.66 expects Chromium build 1260, which is not installed on the development machine. The tests ran on the cached build 1228 through the config's fallback. `npx playwright install chromium` fixes this.
 14. **Garbled textures after one context restore.**
     - Seen once, in a headless test run that lost the WebGL context while a match was loading.
     - After the restore, parts of the skyline and the kart showed garbage pixels.
     - Not reproduced since. The "Restoring graphics" recovery itself worked.
+15. **Progress lives in one browser.** Clearing the site's data, private windows, or another browser or device start a new profile. The player can also edit the save; offline this only affects them.
+16. **The garage runs at 40–44 FPS at 1280×720 on the development machine** (GT 610), with about 12.7k triangles and 52 draw calls. Landscape phone emulation ran it at 60 FPS.
+17. **On phones the Challenges lists scroll.** At 360 px height about two and a half missions fit per column.
+
+## Test results (2026-12-24, Phase 4)
+
+Environment: the same machine and browser as Phase 3 (Windows 11, Node 22.19, headless Chromium build 1228 with ANGLE D3D11, NVIDIA GeForce GT 610).
+
+**Unit tests:** `npm test` passes all 108 tests in 7 files in about 23 s.
+- `shared/test/progression.test.js`, 20 tests:
+  - The catalogue: unique ids, a free default in every category, valid unlock rules; looks are cleaned and bots get varied, valid ones.
+  - The level curve and its maximum.
+  - Match rewards for finishing, takedowns, assists, damage, drifting and placing; the caps; difficulty scaling.
+  - Missions: three different ones per day or week, the same all period, new ones when it changes, each paid once.
+  - XP, coins, lifetime stats, records, level-ups and the cosmetics they unlock.
+  - Achievements unlock once, with their coins and items.
+  - Buying needs the coins and the level and works once; only owned items equip.
+  - A save loads back unchanged, and anything invalid or tampered with is dropped.
+  - A finished Bot Battle reports what the player did and bots wear cosmetics; Free Drive has no report.
+- `client/test/kartParts.test.js`, 4 tests:
+  - Every body has a builder.
+  - Every body and spoiler pair merges with finite geometry under 10k triangles.
+  - Wheels stay under 2,500 triangles, and glow parts exist only where the item glows.
+  - Every driver head and torso builds, and every finish and decal has shader values.
+
+**Browser tests:** `npm run test:e2e` runs 29 tests in about 3.7 minutes. All 29 passed.
+
+New in Phase 4:
+
+| Project | Test |
+| --- | --- |
+| desktop | A match pays XP and coins, counts toward missions and is saved after a reload. The rewards panel shows the same totals as the saved profile. |
+| desktop | Garage: preview, buy and equip cosmetics, and the kart wears them after a reload. Checks: previewing does not buy; a level-locked item cannot be bought; buying takes the price; owned items equip for free; dragging turns the turntable; the player's kart wears the new body on the title and after a reload. |
+| desktop | Challenges show missions, achievements and career stats, and close with Esc or Back |
+| mobile | The garage and challenges fit a landscape phone and work by touch, including buying a paint |
+
+Changed in Phase 4:
+- **Title screen fits a landscape phone (mobile):** it now also checks the Garage and Challenges buttons.
+
+Screenshots taken by hand and inspected during Phase 4, at 1280×720 and 800×360:
+- The title with the profile chip.
+- The garage with every body, and one item of each other category: jet wing, circuitry decal, crowned driver, glowing rims, chrome paint, rainbow trail, plasma wreck, backflip.
+- The card thumbnails.
+- Challenges: missions, achievements and stats.
+- Results with rewards after a real bot battle, and after a reload.
+
+**Performance** in an eight-kart bot battle at 1280×720 on the GT 610, with bots in random bodies and parts. Three runs:
+
+| Preset | FPS | Render scale settled at | Draw calls | Triangles |
+| --- | --- | --- | --- | --- |
+| High | 31–32 | 0.75 (its minimum) | 106–152 | 116k–133k |
+| Medium | 38–44 | 0.70 (its minimum) | 149–232 | 103k–139k |
+| Low | 58–60 | 0.90–0.95 | 120–177 | 83k–104k |
+
+The same as Phase 3 within the run-to-run spread (High 31–33, Medium 40–44, Low 60). The triangle budgets were not changed.
+
+**Build:** `npm run build` produces 2.02 MB gzipped in total. Game code is 111 KB (87 KB after Phase 3) and CSS 13 KB (10 KB).
+
+### Bugs found and fixed during Phase 4 testing
+
+- **Garage too bright, kart too close.** The first garage shots were washed out and the kart filled the screen. The lights are softer, and the camera now fits the turntable into the area beside the panel.
+- **Chrome paint turned white.** The chrome finish reflected too much of the sky. It now reflects less and is rougher.
+- **Backflip left the frame.** The flip went out of the top of the garage view. It now rises 1.5 m instead of 1.9 m.
+- **Phone title: the build tag covered the Settings button.** On short screens the footer is now hidden.
+- **Phone results did not fit.** The rewards panel pushed the table off screen at 800×360. Short screens now put the podium and rewards beside the table, hide the awards, and tighten the table so every column fits.
+- **Test cheat skipped level achievements.** `debug.grant` added XP without checking achievements. It now checks them, as a real match does.
 
 ## Test results (2026-12-24, Phase 3)
 

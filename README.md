@@ -2,12 +2,12 @@
 
 A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
 
-**Current state: Phase 3, visual polish, is done.** It waits for the owner's review before Phase 4. The game has two modes:
+**Current state: Phase 4, progression, is done.** It waits for the owner's review before Phase 5. The game has two modes:
 
 - **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
 - **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
 
-There is one kart class (the Phantom) and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
+There is one kart class, with four cosmetic bodies, and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
 
 Phase 3 added the following:
 - Synthesised sound and music.
@@ -16,7 +16,12 @@ Phase 3 added the following:
 - Damage smoke, speed lines and winner confetti.
 - A podium results screen with awards, and animated menus.
 
-Progression, more karts and arenas, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+Phase 4 added the following:
+- Player level, XP and coins, earned in every finished Bot Battle.
+- A 3D garage with 58 cosmetics in 9 categories: bodies, paint, wheels, spoilers, decals, drivers, boost trails, wreck effects and victory animations.
+- Daily missions, weekly challenges, 20 achievements, career stats and personal records.
+
+Vehicle classes, more arenas, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ## Requirements
 
@@ -35,7 +40,7 @@ npm run dev        # development server at http://127.0.0.1:5173
 | `npm run dev` | Vite development server with hot reload |
 | `npm run build` | Production build into `client/dist/` |
 | `npm run preview` | Serves the production build at http://127.0.0.1:4173 |
-| `npm test` | Unit tests for the simulation and the sound models (Vitest, Node only, no browser) |
+| `npm test` | Unit tests for the simulation, progression, kart parts and sound models (Vitest, Node only, no browser) |
 | `npm run test:e2e` | Builds, then runs the browser tests (Playwright) |
 | `npm run test:all` | Unit tests, then build and browser tests |
 
@@ -61,7 +66,17 @@ The preset test runs a bot battle with eight karts and prints frame rate, draw c
 - A wrecked kart respawns after 3 seconds, away from enemies when possible. It is protected for 3 seconds, or until it attacks.
 - **Results:** rank, score, eliminations, deaths, assists, damage and drift points for every driver. Play again starts a fresh match; Main menu returns to the title.
 
-**Free Drive:** no timer, no bots and no damage. Use it to practise driving.
+**Free Drive:** no timer, no bots and no damage. Use it to practise driving. It earns no XP or coins.
+
+## Progression
+
+- **XP and levels:** every finished Bot Battle pays XP, win or lose. More for takedowns, assists, damage, drifting and a high finish. Hard bots pay × 1.35, Easy × 0.75. Levels go up to 50.
+- **Coins:** paid by matches, missions and achievements. They only buy cosmetics. There is no real-money shop.
+- **Garage** (title screen): preview any item on a turntable, owned or not, then buy or equip it. Drag to turn the kart. Items unlock as free defaults, by level, with coins, or from achievements. Nothing in the garage changes how a kart drives.
+- **Challenges** (title screen): three daily missions (new at local midnight), three weekly challenges (new on Monday), achievements with coin and item rewards, career stats and personal records.
+- **Results screen:** XP and coins earned, a level bar, mission progress, and any new achievements, records and unlocks. Breakdown lists every part of the reward. The winner's kart plays its victory animation.
+
+Progress is saved in the browser's LocalStorage under `nitro-mayhem:profile:v1`. It stays in that browser only: clearing site data starts a new profile.
 
 ### Abilities and energy
 
@@ -161,7 +176,9 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
           so the future game server can run the same physics.
   src/config/      Balance data: kart tuning (vehicles.js), arena layouts (arenas/),
                    abilities.js, combat.js (health, energy, respawn, scoring),
-                   bots.js (difficulty, personalities, roster), match.js (modes)
+                   bots.js (difficulty, personalities, roster), match.js (modes),
+                   progression.js (levels, rewards, missions, achievements),
+                   cosmetics.js (the garage catalogue)
   src/vehicle/     VehicleSim: suspension, grip, drift, nitro, recovery
   src/physics/     Rapier setup, arena colliders, moving hazards, barriers
   src/sim/         Simulation: fixed 60 Hz step and game events
@@ -169,6 +186,9 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
                    AbilitySystem (loadouts and the eight abilities), PickupSystem
   src/bots/        NavGraph (arena navigation) and BotBrain (bot driver)
   src/match/       Match (countdown, timer, scoring) and MatchSession (one match)
+  src/progression/ Levels, MatchTracker (what a match counts for missions) and
+                   the profile rules: rewards, missions, achievements, buying,
+                   equipping, cleaning a loaded save
   test/            Vitest unit tests
 client/   The browser game (Vite, Three.js, React for menus, Zustand for UI state)
   src/core/        Game wiring, the fixed-step loop, fullscreen and landscape
@@ -179,13 +199,18 @@ client/   The browser game (Vite, Three.js, React for menus, Zustand for UI stat
   src/rendering/   Renderer, post-processing, procedural textures and geometry
   src/arenas/      Arena visuals, the stadium (stadium.js: crowd, towers, drones)
                    and the city backdrop
-  src/vehicles/    Kart model and its animation
+  src/vehicles/    Kart model built from parts (parts/: chassis, bodies, spoilers,
+                   wheels, drivers), the paint and decal shader, boost trail
+                   colours, victory animations
+  src/garage/      The garage showroom scene, turntable and card thumbnails
+  src/storage/     Saving and loading the player profile
   src/camera/      Chase camera
   src/controls/    Keyboard, gamepad and touch input
   src/effects/     Particles, skid marks, sparks, damage smoke; CombatView (ability
                    effects, explosions, pickups); SpeedLines; Confetti
-  src/ui/          Menus, HUD, results screen, minimap, nameplates and damage
-                   numbers, touch controls, styles
+  src/ui/          Menus, HUD, results screen with rewards, garage and challenges
+                   screens, minimap, nameplates and damage numbers, touch
+                   controls, styles
 e2e/      Playwright browser tests
 docs/     Architecture notes
 ```
@@ -194,13 +219,13 @@ docs/     Architecture notes
 
 ## Deployment
 
-`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 1.99 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
+`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 2.02 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
 
 The game portal SDK (ads, loading events, gameplay start and stop) is not integrated yet; that is Phase 7. Before uploading anywhere, check the portal's current developer requirements for file limits, SDK use and ad rules.
 
 ### Debug hook
 
-In development builds, or with `?debug` in the URL, the page exposes `window.__nitro` (the game object and `telemetry()`) for the browser tests. Through `game.debug` it also offers test cheats: set the timer or energy, end the match, damage the player, give an ability, clear cooldowns.
+In development builds, or with `?debug` in the URL, the page exposes `window.__nitro` (the game object and `telemetry()`) for the browser tests. Through `game.debug` it also offers test cheats: set the timer or energy, end the match, damage the player, give an ability, clear cooldowns, grant coins and XP, reset the profile.
 
 The game is offline, so this only affects the person using it. It must be removed or locked down before online multiplayer (Phase 5). The authoritative server will also ignore anything a client claims.
 

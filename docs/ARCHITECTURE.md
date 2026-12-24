@@ -75,10 +75,12 @@ Events emitted:
 
 ## One match (`shared/src/match/`)
 
-`MatchSession.create({ mode, difficulty, seed })` builds everything one match needs:
+`MatchSession.create({ mode, difficulty, seed, playerLook, playerPaint })` builds everything one match needs:
 - A `Simulation`, with the player and, in Bot Battle, seven bots on separate spawns.
 - A `Match`.
 - One `BotBrain` per bot.
+- Looks: the player's equipped cosmetics, and a random look for each bot from its own seeded generator.
+- In Bot Battle, a `MatchTracker` (see Progression).
 
 The client calls `step(playerInput)` at the fixed rate. The unit tests call it in a loop to play whole matches headless, and the Phase 5 server can do the same.
 
@@ -110,6 +112,23 @@ The client then hands each event to `Game.handleEvent`.
   - A second generator from the same seed covers spawn order and which bots play.
   - Nothing in `shared/` calls `Math.random`.
 - **Free Drive** is the same session with no bots, no timer and combat disabled.
+
+## Progression (`shared/src/progression/`)
+
+Everything about earning lives in `shared/` as pure functions on a plain profile object, so the Phase 5 server can run the same rules.
+
+- **`MatchTracker`** watches the session's events during a Bot Battle and counts what missions and achievements need beyond the match stats: level-3 drifts, big air, capsules, pods, near misses, gates, abilities used, streaks.
+- **`session.report()`** returns the player's line for the finished match: placing, difficulty, stats and per-match bests. Free Drive has no report.
+- **`applyMatch(profile, report)`** returns `{ profile, summary }`:
+  - Adds XP and coins (`config/progression.js`), lifetime stats and records.
+  - Moves the current missions and pays each completed one once.
+  - Checks achievements, which pay coins and sometimes an item.
+  - The summary is what the results screen shows: totals, parts, level before and after, missions, achievements, records and unlocks.
+- **Missions** are drawn per period with a generator seeded from `daily:<date>` or `weekly:<ISO week>`. `refreshMissions(profile, now)` swaps in a new set when the period changes.
+- **`purchase` and `equip`** check coins, level and ownership, and return `{ ok, reason }`.
+- **`sanitizeProfile`** cleans anything loaded from storage: numbers are clamped, unknown ids dropped, and an equipped item that is not owned falls back to the default.
+
+On the client, `storage/profile.js` loads and saves the profile in LocalStorage (`nitro-mayhem:profile:v1`). The Zustand store holds it; its actions (`recordMatch`, `buyItem`, `equipItem`, `refreshProfile`) call the shared functions and save.
 
 ## Combat (`shared/src/combat/`)
 
@@ -194,6 +213,21 @@ React only renders menus and the HUD. The game loop pushes HUD numbers into the 
   - Each preset sets a crowd density: Low 40 %, Medium 70 %, High 100 %.
 - **Towers, searchlights and drones:** searchlight and drone beams share one additive cone shader, which also supports instancing. Low hides the searchlights and beams.
 - **Budget:** about a dozen draw calls for the whole stadium. The CPU only moves a few drones and lights each frame.
+
+## Kart model and garage (`client/src/vehicles/`, `client/src/garage/`)
+
+`createKartModel(cfg, { paint, finish, look, envMap })` builds a kart from parts:
+- `parts/bodies.js`: a shared chassis (cockpit, seat, suspension) and four bodies. Each body returns paint, trim and glow geometry, its exhaust points and a mount for the spoiler.
+- `parts/spoilers.js`, `parts/wheels.js`, `parts/drivers.js`: the other slots.
+- `parts/shapes.js`: the lofting and merge helpers. Geometry carries only position and vertex colour, with flat shading.
+
+Each combination of body, spoiler and driver is merged into three meshes (paint, trim, glow) and cached with a reference count, so karts with the same parts share geometry. Wheels are cached by item.
+
+`paintMaterial.js` makes the paint: a `MeshStandardMaterial` with `onBeforeCompile`. Finish values (roughness, metalness, reflections, glow) come from `FINISHES`. The decal is drawn in the fragment shader from object-space position and the face normal, so it needs no UVs or textures. All karts share one shader program; only uniforms differ.
+
+`KartView` also uses the look: `trails.js` gives the boost and nitro flame colours, `victory.js` poses the kart's rig for the winner's animation, and `CombatView.explode` uses the wreck style.
+
+**Garage.** `GarageView` is a separate scene (turntable, lights, floor, neon wall) with its own `Effects` and `CombatView`, so trails and wrecks can be previewed. `Game` renders it instead of the arena while the screen is `garage`. `setFrame` tells it which part of the screen the panel leaves free; the camera's view offset centres the kart there. `thumbnail(look, category)` renders a small image into a render target for the item cards and caches it as a data URL.
 
 ## Audio (`client/src/audio/`)
 
@@ -282,6 +316,12 @@ Static visuals are merged into a few meshes per material, and barrier blocks are
 5. Teach `BotBrain.useAbilities` when to use it.
 6. Add a unit test in `shared/test/combat.test.js` that checks the effect on a real target kart, and that its counter works.
 
+## Adding a cosmetic
+
+1. Add the item to `shared/src/config/cosmetics.js` with its category, name and unlock rule (`default`, `level`, `coins` with a price, or `achievement`).
+2. Give it what its category needs: a colour and finish for paint, a pattern for decals, a style for wreck and victory items, and so on. A new body, spoiler, wheel style, head, decal pattern, wreck or victory style also needs its builder or shader case in the client.
+3. Run `npm test`: the catalogue and kart-part tests check that every item has what it needs and that its geometry stays in budget.
+
 ## Rendering budget
 
 Every texture is a cached canvas texture from `client/src/rendering/textures.js`, and every model is code. There are no asset downloads besides the scripts.
@@ -291,7 +331,7 @@ Every texture is a cached canvas texture from `client/src/rendering/textures.js`
 Combat keeps draw calls in check with instancing: one mesh each for orbs, debris, capsules and pod frames. Eight karts in a bot battle draw about 95–180 calls, depending on the effects on screen.
 
 Triangles in a busy eight-kart battle (Phase 3) peak at about 169k on High, 135k on Medium and 107k on Low. The count includes the shadow pass.
-- Each kart is about 5.8k triangles and is drawn again for shadows.
+- Each kart is about 5.4k–6.7k triangles, depending on its parts, and is drawn again for shadows.
 - The crowd is about 63k triangles on High.
 
 The browser test's budgets per preset (200k, 165k and 130k) leave about 20 % headroom.
