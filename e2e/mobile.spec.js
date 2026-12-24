@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { expectRenderedScene, openGame, shoot, telemetry, waitForTelemetry } from './helpers.js';
+import { expectRenderedScene, openGame, settleAnimations, shoot, telemetry, waitForTelemetry } from './helpers.js';
 
 let problems;
 
@@ -32,6 +32,7 @@ const playerInput = (page) => page.evaluate(() => ({ ...window.__nitro.game.play
 test('title screen fits a landscape phone', async ({ page }) => {
   const vp = page.viewportSize();
   expect((await telemetry(page)).preset).toBe('medium');
+  await settleAnimations(page);
   for (const name of [/^Play/, 'Free Drive', 'Settings']) {
     const box = await page.getByRole('button', { name }).boundingBox();
     expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
@@ -41,6 +42,16 @@ test('title screen fits a landscape phone', async ({ page }) => {
   const tagline = await page.locator('.tagline').boundingBox();
   expect(tagline.y).toBeGreaterThanOrEqual(logo.y + logo.height - 4);
   expectRenderedScene(expect, await shoot(page, 'mobile-title'));
+
+  // Settings open in a dialog with every control on screen, no scrolling needed.
+  await page.getByRole('button', { name: 'Settings' }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog.getByRole('radiogroup', { name: 'Graphics quality' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('switch', { name: 'Mute all (M)' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Done' })).toBeInViewport({ ratio: 1 });
+  await shoot(page, 'mobile-title-settings');
+  await dialog.getByRole('button', { name: 'Done' }).tap();
+  await expect(dialog).toBeHidden();
 });
 
 test('touch controls drive and steer with several fingers at once', async ({ page }) => {

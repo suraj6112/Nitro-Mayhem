@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BOT_DIFFICULTY_IDS, MATCH_MODES } from '@nitro/shared';
 import { useGameStore } from './store.js';
 import ControlsCard from './ControlsCard.jsx';
@@ -7,8 +7,38 @@ import SettingsPanel from './SettingsPanel.jsx';
 const DIFFICULTY_LABEL = { easy: 'Easy', normal: 'Normal', hard: 'Hard' };
 const battle = MATCH_MODES.botBattle;
 
+/** Settings over the title: a dialog, so it fits any screen and scrolls when it must. */
+function TitleSettings({ onClose }) {
+  const panel = useRef(null);
+  // Focus the panel, not a button, so Escape works and a short screen opens at the top.
+  useEffect(() => panel.current?.focus({ preventScroll: true }), []);
+  return (
+    <div
+      className="overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="title-settings-heading"
+      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
+      onKeyDown={(e) => e.key === 'Escape' && onClose()}
+    >
+      <div className="panel pause-panel title-settings" ref={panel} tabIndex={-1}>
+        <h2 id="title-settings-heading">Settings</h2>
+        <SettingsPanel />
+        <div className="pause-actions title-settings-actions">
+          <button type="button" className="btn btn-primary" data-sound="back" onClick={onClose}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function TitleScreen({ game }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsButton = useRef(null);
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    settingsButton.current?.focus();
+  };
   const difficulty = useGameStore((s) => s.settings.botDifficulty);
   const update = useGameStore((s) => s.updateSettings);
   const busy = useGameStore((s) => s.busy);
@@ -59,26 +89,25 @@ export default function TitleScreen({ game }) {
           <button
             type="button"
             className={`btn btn-ghost ${settingsOpen ? 'active' : ''}`}
+            ref={settingsButton}
             aria-expanded={settingsOpen}
             onClick={() => setSettingsOpen((o) => !o)}
           >
             <span>Settings</span>
           </button>
         </div>
-        {settingsOpen && (
-          <div className="panel title-settings">
-            <SettingsPanel />
-          </div>
-        )}
       </div>
 
       <div className="title-footer">
         <ControlsCard />
         <div className="title-side">
           <div className="drag-hint" aria-hidden="true">Drag to look around</div>
-          <div className="build-tag">Phase 3 · Visual polish in progress</div>
+          <div className="build-tag">Phase 3 · Visual polish</div>
         </div>
       </div>
+
+      {/* Last, so it paints over the animated footer. */}
+      {settingsOpen && <TitleSettings onClose={closeSettings} />}
     </div>
   );
 }

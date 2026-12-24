@@ -30,6 +30,13 @@ export function waitForTitle(page) {
   return page.waitForFunction(() => window.__nitro?.telemetry().screen === 'title', null, { timeout: 45_000 });
 }
 
+/** Waits for the screen's entrance animations (finite CSS animations) to finish, so boxes are final. */
+export function settleAnimations(page) {
+  return page.evaluate(() => Promise.all(document.getAnimations()
+    .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+    .map((a) => a.finished.catch(() => {}))));
+}
+
 export const telemetry = (page) => page.evaluate(() => window.__nitro.telemetry());
 
 /** Waits until a telemetry predicate holds, polling the running game. */

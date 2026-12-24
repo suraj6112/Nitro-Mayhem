@@ -57,6 +57,22 @@ function lineUpBehindBot(page, back) {
   }, back);
 }
 
+/** Records the simulation's events from now on; read them back with `recorded`. */
+function recordEvents(page) {
+  return page.evaluate(() => {
+    const sim = window.__nitro.game.sim;
+    window.__events = [];
+    if (sim.__recording) return;
+    sim.__recording = true;
+    const emit = sim.emit.bind(sim);
+    sim.emit = (type, data) => {
+      window.__events.push({ type, ...data });
+      emit(type, data);
+    };
+  });
+}
+const recorded = (page, type) => page.evaluate((type) => window.__events.filter((e) => e.type === type), type);
+
 const kartHealth = (page, id) => page.evaluate((id) => window.__nitro.game.sim.vehicleById(id).health, id);
 
 /** Places the kart and waits for it to settle on its suspension. */
@@ -199,6 +215,69 @@ test('settings are saved and restored after a reload', async ({ page }) => {
   expect(await page.evaluate(() => window.__nitro.game.camera.shakeEnabled)).toBe(false);
 });
 
+test('sound starts on the first click, follows the engine and mutes with M', async ({ page }) => {
+  // Browsers allow audio only after a gesture: nothing exists until the player clicks.
+  expect((await telemetry(page)).audio.state).toBe('locked');
+  await startDriving(page);
+  await expect.poll(async () => (await telemetry(page)).audio.state).toBe('running');
+  expect((await telemetry(page)).audio.music).toBe('menu');
+
+  await placeKart(page, OPEN_LANE, EAST);
+  const idle = (await telemetry(page)).audio;
+  await page.keyboard.down('KeyW');
+  const fast = await waitForTelemetry(page, (t) => t.speedKmh > 60, { timeout: 4000 });
+  expect(fast.audio.engineHz).toBeGreaterThan(idle.engineHz * 1.3);
+  await expect.poll(async () => (await telemetry(page)).audio.level).toBeGreaterThan(0.005);
+  await page.keyboard.up('KeyW');
+
+  await page.keyboard.press('KeyM');
+  await expect.poll(async () => (await telemetry(page)).audio.volumes.muted).toBe(true);
+  await expect.poll(async () => (await telemetry(page)).audio.level).toBeLessThan(0.0005);
+  await page.keyboard.press('KeyM');
+  await expect.poll(async () => (await telemetry(page)).audio.volumes.muted).toBe(false);
+  await expect.poll(async () => (await telemetry(page)).audio.level).toBeGreaterThan(0.002);
+});
+
+test('a bot battle plays the battle music and the crowd cheers the start', async ({ page }) => {
+  await startBattle(page);
+  await expect.poll(async () => (await telemetry(page)).audio.music).toBe('battle');
+  await expect.poll(async () => (await telemetry(page)).audio.counts.crowd ?? 0).toBeGreaterThan(0);
+});
+
+test('the volume sliders change the mix and are kept after a reload', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('slider', { name: 'Music volume' }).fill('30');
+  await page.getByRole('slider', { name: 'Effects volume' }).fill('55');
+  await expect.poll(async () => (await telemetry(page)).audio.volumes).toEqual({ music: 0.3, sfx: 0.55, muted: false });
+  await page.getByRole('switch', { name: 'Mute all (M)' }).click();
+  await expect.poll(async () => (await telemetry(page)).audio.volumes.muted).toBe(true);
+
+  await page.reload();
+  await waitForTitle(page);
+  expect((await telemetry(page)).audio.volumes).toEqual({ music: 0.3, sfx: 0.55, muted: true });
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expect(page.getByRole('slider', { name: 'Music volume' })).toHaveValue('30');
+  await expect(page.getByRole('slider', { name: 'Effects volume' })).toHaveValue('55');
+  await expect(page.getByRole('switch', { name: 'Mute all (M)' })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('title settings open in a dialog that fits the screen and closes with Escape or Done', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Settings' });
+  await expect(dialog).toBeVisible();
+  // Every control is on screen at 1280x720, the last one included.
+  const done = dialog.getByRole('button', { name: 'Done' });
+  await expect(done).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('switch', { name: 'Mute all (M)' })).toBeInViewport({ ratio: 1 });
+  await shoot(page, 'desktop-title-settings');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Settings' })).toBeFocused();
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await done.click();
+  await expect(dialog).toBeHidden();
+});
+
 test('the canvas follows window resizes', async ({ page }) => {
   for (const size of [{ width: 960, height: 540 }, { width: 1600, height: 900 }, { width: 800, height: 600 }]) {
     await page.setViewportSize(size);
@@ -217,6 +296,11 @@ test('the canvas follows window resizes', async ({ page }) => {
   }
   expectRenderedScene(expect, await shoot(page, 'desktop-resized'));
 });
+
+// Triangle budgets per preset, about 20% above the most measured in a busy 8-kart battle
+// (Phase 3: high 169k, medium 135k, low 107k; the kart model and the stadium crowd are
+// most of it).
+const TRIANGLE_BUDGET = { high: 200_000, medium: 165_000, low: 130_000 };
 
 test('every graphics preset renders a bot battle', async ({ page }) => {
   await startBattle(page);
@@ -238,7 +322,7 @@ test('every graphics preset renders a bot battle', async ({ page }) => {
     expect(t.preset).toBe(preset.toLowerCase());
     expect(t.karts).toBe(8);
     expect(t.drawCalls).toBeLessThan(300);
-    expect(t.triangles).toBeLessThan(150_000);
+    expect(t.triangles).toBeLessThan(TRIANGLE_BUDGET[t.preset]);
     expectRenderedScene(expect, await shoot(page, `desktop-preset-${t.preset}`));
     report.push(`${t.preset}: ${fps} FPS with ${t.aliveKarts} karts, ${t.drawCalls} draw calls, ${t.triangles} triangles, render scale ${t.renderScale.toFixed(2)}`);
   }
@@ -318,11 +402,12 @@ test('bot battle: countdown, tagged bots, abilities that hit and hurt', async ({
   await waitForTelemetry(page, (t) => t.match.state === 'playing', { timeout: 6000 });
   await expect(page.locator('.match-timer')).toBeVisible();
   await expect(page.locator('.ability-slot.selected')).toBeVisible();
-  // Nameplates with BOT tags float over the rivals.
-  await expect.poll(() => page.locator('.nameplate:visible .bot-tag').count()).toBeGreaterThan(0);
 
   // This test aims abilities at a bot: stop the director sending bots after the player.
   await page.evaluate(() => window.__nitro.game.debug.calmBots());
+  // Nameplates with BOT tags float over the rivals: park behind one to see it.
+  await lineUpBehindBot(page, 8);
+  await expect.poll(() => page.locator('.nameplate:visible .bot-tag').count()).toBeGreaterThan(0);
 
   // Slot keys and cycling change the selection.
   await page.evaluate(() => window.__nitro.game.debug.give('shockwave', 1));
@@ -348,13 +433,20 @@ test('bot battle: countdown, tagged bots, abilities that hit and hurt', async ({
   await page.keyboard.press('KeyE');
   await expect(page.locator('.toast', { hasText: 'RECHARGING' })).toBeVisible();
 
-  // A plasma orb fired from behind flies and bursts.
+  // A plasma orb fired from behind launches and ends its flight: it bursts on whatever it
+  // meets, or fizzles out after its lifetime if the bot turned away. It can burst within a
+  // frame or two, so the test reads the simulation's events rather than the live orb count.
   await page.keyboard.press('Digit1');
   await lineUpBehindBot(page, 12);
+  await recordEvents(page);
   await page.keyboard.press('KeyE');
-  await expect.poll(async () => (await telemetry(page)).orbs).toBeGreaterThan(0);
-  await page.waitForTimeout(150);
+  await expect.poll(async () => (await recorded(page, 'ability')).filter((e) => e.vehicleId === 'player').map((e) => e.ability))
+    .toEqual(['plasmaOrb']);
+  await page.waitForTimeout(120);
   await shoot(page, 'desktop-battle-orb');
+  const orbEnds = async () => [...await recorded(page, 'orbBurst'), ...await recorded(page, 'orbFizzle')]
+    .filter((e) => e.ownerId === 'player').length;
+  await expect.poll(orbEnds, { timeout: 5000 }).toBe(1);
 });
 
 test('a wrecked kart shows the death camera, then respawns protected', async ({ page }) => {

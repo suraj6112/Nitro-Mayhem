@@ -60,7 +60,25 @@ function segmentsFor(gaps, extent) {
 
 // ------------------------------------------------------------------ crowd
 
-/** One robot fan, standing at the origin and facing -z. Parts carry aArm and aGlow. */
+const BOX_FACES = ['px', 'nx', 'py', 'ny', 'pz', 'nz'];
+
+/** Keeps only the listed faces of a BoxGeometry (px, nx, py, ny, pz, nz). */
+function keepFaces(box, keep) {
+  const index = box.index.array;
+  const out = [];
+  BOX_FACES.forEach((face, i) => {
+    if (keep.includes(face)) for (let k = 0; k < 6; k++) out.push(index[i * 6 + k]);
+  });
+  box.setIndex(out);
+  box.clearGroups();
+  return box;
+}
+
+/**
+ * One robot fan, standing at the origin and facing -z. Parts carry aArm and aGlow.
+ * Faces nobody in the arena can see (backs, the body's caps) are left out: with well
+ * over a thousand fans, that keeps the crowd to about 40 triangles each.
+ */
 function robotGeometry() {
   const parts = [];
   const part = (geo, color, { arm = 0, glow = 0 } = {}) => {
@@ -72,18 +90,20 @@ function robotGeometry() {
     geo.setAttribute('aGlow', new THREE.BufferAttribute(new Float32Array(n).fill(glow), 1));
     parts.push(geo);
   };
-  const body = new THREE.CylinderGeometry(0.24, 0.3, 0.74, 4);
+  const body = new THREE.CylinderGeometry(0.24, 0.3, 0.74, 4, 1, true);
   body.rotateY(Math.PI / 4);
   body.translate(0, 0.37, 0);
   part(body, '#5a6390');
-  const head = new THREE.BoxGeometry(0.4, 0.32, 0.36);
+  const head = keepFaces(new THREE.BoxGeometry(0.4, 0.32, 0.36), ['px', 'nx', 'py', 'ny', 'nz']);
   head.translate(0, 0.98, 0);
   part(head, '#6d77a8');
-  const visor = new THREE.BoxGeometry(0.32, 0.09, 0.05);
-  visor.translate(0, 1.0, -0.185);
+  // The visor is a single quad on the face: a plane faces +z, so turn it round.
+  const visor = new THREE.PlaneGeometry(0.32, 0.09);
+  visor.rotateY(Math.PI);
+  visor.translate(0, 1.0, -0.19);
   part(visor, '#ffffff', { glow: 1 });
   for (const s of [-1, 1]) {
-    const arm = new THREE.BoxGeometry(0.11, 0.46, 0.11);
+    const arm = keepFaces(new THREE.BoxGeometry(0.11, 0.46, 0.11), ['px', 'nx', 'py', 'ny', 'nz']);
     arm.translate(s * 0.33, 0.62 - 0.23, 0);
     part(arm, '#4f5884', { arm: s });
   }

@@ -82,6 +82,23 @@ Events emitted:
 
 The client calls `step(playerInput)` at the fixed rate. The unit tests call it in a loop to play whole matches headless, and the Phase 5 server can do the same.
 
+`MatchSession.step` runs, in order:
+1. `direct()`: the match director.
+2. Each `BotBrain.think()`.
+3. `match.beforeStep()`.
+4. `sim.step(inputs)`.
+5. `match.afterStep()`, which scores from the step's events.
+
+The client then hands each event to `Game.handleEvent`.
+
+**The director** keeps a few bots sent after the player: 1, 2 or 3 by difficulty (`pressure` in `config/bots.js`).
+- Every 1.5 s it counts the bots already focused on the player.
+- It tops the number up with the nearest free bots: alive, not fleeing and without an order.
+- Each focus lasts 14–22 s.
+- It pauses while the player is wrecked or spawn-protected.
+- It has its own seeded generator, so replays stay exact.
+- Without it, bots in the big arena spent the opening collecting pickups, and the player felt alone.
+
 - **`Match`:**
   - Runs the countdown, holding karts still through `sim.inputLocked`.
   - Runs the timer.
@@ -160,7 +177,46 @@ React only renders menus and the HUD. The game loop pushes HUD numbers into the 
 - **`vehicles/KartView.js`** adds the shield bubble and the Phase Shift ghost material.
 - **`ui/WorldLabels.js`** places DOM nameplates (name, BOT tag, health) and floating damage numbers over the canvas. They are pooled, so there is no DOM churn per hit.
 - **`ui/Minimap.js`** paints the arena once, then draws karts and pods on top.
-- **`camera/ChaseCamera.js`** has a `death` mode: it rises over the wreck, then turns to watch the kart that destroyed you.
+- **`camera/ChaseCamera.js`** has a `death` mode: it rises over the wreck, then turns to watch the kart that destroyed you. On the title it orbits the kart. The player can drag to turn it, and on wide screens it pans so the kart sits to the right of the menu.
+
+**Other client effects:**
+- **`effects/Effects.js`** turns kart state and events into tyre smoke, skid marks, sparks and flames for every kart within 75 m of the camera. Karts under 60 % health trail damage smoke, and under 30 % they also burn. The particles come from shared `ParticlePool`s.
+- **`effects/SpeedLines.js`**: 56 screen-space streaks, built in the vertex shader, drawn after the scene without depth testing.
+- **`effects/Confetti.js`**: one `InstancedMesh` of 320 pieces. The vertex shader computes each piece's flight from its launch velocity and the time, so a burst costs no CPU per frame.
+
+## Stadium (`client/src/arenas/stadium.js`)
+
+`ArenaView` builds a `Stadium` around the walls. It is decoration only, with no colliders.
+
+- **Crowd:**
+  - Every fan is one instance of a 40-triangle robot in an `InstancedMesh`, with a per-instance colour and seat.
+  - The vertex shader animates idle bobbing, the stadium wave and cheers. `Game.cheer(amount)` drives the cheers by setting uniforms.
+  - Each preset sets a crowd density: Low 40 %, Medium 70 %, High 100 %.
+- **Towers, searchlights and drones:** searchlight and drone beams share one additive cone shader, which also supports instancing. Low hides the searchlights and beams.
+- **Budget:** about a dozen draw calls for the whole stadium. The CPU only moves a few drones and lights each frame.
+
+## Audio (`client/src/audio/`)
+
+All sound is synthesised with the Web Audio API; there are no audio files.
+
+- **`AudioEngine`** owns the `AudioContext` and the mixer:
+  - Music bus and effects bus → master gain → compressor → speakers, plus an analyser that measures the output level.
+  - Browsers block audio until a gesture. `unlock()` creates the context on the first pointer, key or touch event.
+  - It suspends while the tab is hidden.
+  - `play(name, params)` runs a recipe from `recipes.js`. Recipes are short functions that wire oscillators, noise and filters for one sound.
+  - Sounds pan and fade by distance from the camera.
+  - A voice cap keeps busy moments from piling up.
+- **`EngineSound`** plays the continuous sounds: the player's engine, whose pitch follows speed through simulated gears; tyre squeal; the nitro roar; and simpler engines for the three nearest bots, panned to where they are.
+- **`Music`** is a small synthesizer and step sequencer for the songs in `songs.js`: drums, bass, pad, arpeggio and lead.
+  - Notes are scheduled slightly ahead of the audio clock, so timing holds when a frame runs long.
+  - It intensifies the battle loop near the end and plays the victory and defeat stingers.
+- **`GameAudio`** connects the game to the engine:
+  - It maps simulation events to sounds.
+  - It picks the music for the screen.
+  - It applies the volume settings.
+  - It rate-limits crowd roars (`crowd(amount)`, at least 0.5 loud and 1.5 s apart).
+- The noise buffer is 2 s long, and one-shot sounds start at a random point in its first half. A noisy sound must therefore stay under about 1.45 s.
+- `telemetry().audio` reports the context state, current music, volumes, output level and per-sound play counts. The browser tests check sound through it.
 
 ## Conventions
 
@@ -233,5 +289,11 @@ Every texture is a cached canvas texture from `client/src/rendering/textures.js`
 `GameRenderer.adaptResolution` lowers the render scale in 0.1 steps when the frame-time average stays above 1/48 s for 1.5 s, or for only 0.5 s when it is above 1/36 s. It raises the scale by 0.05 after 5 s below 1/57 s. After each step the average restarts, so the next decision uses fresh frames. The floor is each preset's `minRenderScale`.
 
 Combat keeps draw calls in check with instancing: one mesh each for orbs, debris, capsules and pod frames. Eight karts in a bot battle draw about 95–180 calls, depending on the effects on screen.
+
+Triangles in a busy eight-kart battle (Phase 3) peak at about 169k on High, 135k on Medium and 107k on Low. The count includes the shadow pass.
+- Each kart is about 5.8k triangles and is drawn again for shadows.
+- The crowd is about 63k triangles on High.
+
+The browser test's budgets per preset (200k, 165k and 130k) leave about 20 % headroom.
 
 Check the per-preset numbers with `npm run test:e2e`, which prints a `[performance]` line.

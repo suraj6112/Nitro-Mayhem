@@ -2,14 +2,21 @@
 
 A 3D multiplayer kart battle game for the browser, built for HTML5 game portals.
 
-**Current state: Phase 2, offline combat.** The game has two modes:
+**Current state: Phase 3, visual polish, is done.** It waits for the owner's review before Phase 4. The game has two modes:
 
 - **Bot Battle:** a three-minute free-for-all against seven bots, with eight abilities, drift energy, health, destruction, respawns, scoring and a results screen.
 - **Free Drive:** the Phase 1 practice mode, with no bots, timer or damage.
 
 There is one kart class (the Phantom) and one arena (Neon Circuit). Driving, drifting with boost tiers, nitro, ramps, boost pads, energy gates, moving hazards and breakable barriers all work.
 
-Audio, more karts and arenas, progression, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
+Phase 3 added the following:
+- Synthesised sound and music.
+- A new kart model.
+- A stadium with a robot crowd, corner towers and drones.
+- Damage smoke, speed lines and winner confetti.
+- A podium results screen with awards, and animated menus.
+
+Progression, more karts and arenas, online multiplayer and the portal SDK come in later phases (see [DEVELOPMENT.md](DEVELOPMENT.md)).
 
 ## Requirements
 
@@ -28,7 +35,7 @@ npm run dev        # development server at http://127.0.0.1:5173
 | `npm run dev` | Vite development server with hot reload |
 | `npm run build` | Production build into `client/dist/` |
 | `npm run preview` | Serves the production build at http://127.0.0.1:4173 |
-| `npm test` | Unit tests for the simulation (Vitest, Node only, no browser) |
+| `npm test` | Unit tests for the simulation and the sound models (Vitest, Node only, no browser) |
 | `npm run test:e2e` | Builds, then runs the browser tests (Playwright) |
 | `npm run test:all` | Unit tests, then build and browser tests |
 
@@ -127,11 +134,15 @@ Keys are read by physical position (`KeyboardEvent.code`), so WASD works on any 
 
 ## Settings
 
-The title screen and pause menu have:
+Settings open from the title screen (in a dialog; Done or Esc closes it) and from the pause menu:
 
 - **Graphics:** Low, Medium or High. Touch devices start on Medium; everything else starts on High.
 - **Camera shake:** on or off.
 - **Show FPS:** on or off.
+- **Music** and **Effects** volume: 0–100 %. They start at 60 % and 80 %.
+- **Mute all:** on or off. M toggles it at any time.
+
+Sound starts after the first click, key press or touch, because browsers block audio until then. It pauses while the tab is hidden.
 
 Settings, including the bot difficulty, are saved in the browser's LocalStorage under `nitro-mayhem:settings:v1`.
 
@@ -160,25 +171,30 @@ shared/   Simulation rules and game data. Pure JavaScript and Rapier, no browser
   src/match/       Match (countdown, timer, scoring) and MatchSession (one match)
   test/            Vitest unit tests
 client/   The browser game (Vite, Three.js, React for menus, Zustand for UI state)
-  src/core/        Game wiring and the fixed-step loop
+  src/core/        Game wiring, the fixed-step loop, fullscreen and landscape
+                   handling on phones (screenMode.js)
+  src/audio/       Synthesised sound: AudioEngine (Web Audio graph and mixer),
+                   recipes.js (every sound effect), EngineSound, Music, and
+                   GameAudio (connects game events to sounds)
   src/rendering/   Renderer, post-processing, procedural textures and geometry
-  src/arenas/      Arena visuals and the city backdrop
+  src/arenas/      Arena visuals, the stadium (stadium.js: crowd, towers, drones)
+                   and the city backdrop
   src/vehicles/    Kart model and its animation
   src/camera/      Chase camera
   src/controls/    Keyboard, gamepad and touch input
-  src/effects/     Particles, skid marks, sparks; CombatView (ability effects,
-                   explosions, pickups)
+  src/effects/     Particles, skid marks, sparks, damage smoke; CombatView (ability
+                   effects, explosions, pickups); SpeedLines; Confetti
   src/ui/          Menus, HUD, results screen, minimap, nameplates and damage
                    numbers, touch controls, styles
 e2e/      Playwright browser tests
 docs/     Architecture notes
 ```
 
-`server/` (Colyseus game server) and `assets/` (audio and other source assets) arrive in the phases that need them.
+`server/` (the Colyseus game server) arrives in Phase 5.
 
 ## Deployment
 
-`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 1.96 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
+`npm run build` makes a fully static site in `client/dist/`: one `index.html` plus hashed files in `assets/`. All paths are relative, so the folder works from any URL path or as an uploaded zip. The total download is about 1.99 MB gzipped. Most of that is the physics engine, whose WebAssembly is inlined into its script.
 
 The game portal SDK (ads, loading events, gameplay start and stop) is not integrated yet; that is Phase 7. Before uploading anywhere, check the portal's current developer requirements for file limits, SDK use and ad rules.
 
@@ -190,7 +206,7 @@ The game is offline, so this only affects the person using it. It must be remove
 
 ## Asset licensing
 
-Every texture, model, sign and effect in the game is generated by code in this repository at runtime. These include canvas textures, procedural geometry and shaders. There are **no third-party art, model, texture, audio or font files**. Billboard brands such as VOLTWAVE are fictional.
+Every texture, model, sign and effect in the game is generated by code in this repository at runtime. These include canvas textures, procedural geometry and shaders. Every sound effect and both music loops are synthesised at runtime by the Web Audio code in `client/src/audio/`. There are **no third-party art, model, texture, audio or font files**. Billboard brands such as VOLTWAVE are fictional.
 
 The UI uses the player's system fonts (Segoe UI, Helvetica Neue, Roboto, Arial).
 
