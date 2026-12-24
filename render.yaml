@@ -1,0 +1,36 @@
+# Render Blueprint for the Nitro Mayhem game server.
+# The static client is hosted separately; it reaches this server through VITE_SERVER_URL.
+# Use: Render Dashboard -> New -> Blueprint -> pick this repository. Steps are in the README.
+# Field reference: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: nitro-mayhem-server
+    runtime: node
+    # Render cannot move a service to another region later: change this before the first apply.
+    # Options: oregon, ohio, virginia, frankfurt, singapore. Pick the one nearest most players.
+    region: singapore
+    # Free instances are for testing: they stop after 15 minutes without incoming traffic
+    # and take about a minute to start again. Use a paid instance type (for example
+    # 0.5c-512mb) before real players arrive.
+    plan: free
+    # The server needs no dev tools (Vite, Vitest, Playwright).
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run server
+    healthCheckPath: /__healthcheck
+    autoDeployTrigger: commit
+    # Every deploy restarts the server and ends the matches in progress, so only
+    # changes that affect the server deploy it.
+    buildFilter:
+      paths:
+        - server/**
+        - shared/**
+        - package.json
+        - package-lock.json
+        - render.yaml
+    envVars:
+      # package.json allows any Node from 22.12 up, which Render would resolve to the
+      # newest release. Stay on Node 22, the version the game is tested with.
+      - key: NODE_VERSION
+        value: "22"
+      # Render sets PORT itself (10000) and the server listens on it.
+      # Optional settings (see the README): SNAPSHOT_HZ, QUICK_PLAY_WAIT, MATCH_SECONDS.

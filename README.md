@@ -259,6 +259,7 @@ client/   The browser game (Vite, Three.js, React for menus, Zustand for UI stat
                    controls, styles
 e2e/      Playwright browser tests
 docs/     Architecture notes
+render.yaml  Render Blueprint for hosting the game server (see Deployment)
 ```
 
 ## Deployment
@@ -302,6 +303,40 @@ The server needs the `shared/` and `server/` folders and the root `package.json`
 - One process keeps every room in memory. One eight-kart room needs about 0.4 ms of CPU per 60 Hz step on the development machine (about 2.5 % of one core), and about 20 KB/s of upload per player (snapshots are about 580 bytes, 30 a second). Running several processes behind one address needs Colyseus's shared presence and driver (Redis); that is not set up.
 - Rooms and matches live only in memory: restarting the server ends every match in progress.
 - A hosted server costs money every month, while it runs, whether anyone plays or not. Pick a region near most players; players far from it see more delay.
+
+### Hosting the game server on Render
+
+`render.yaml` in the repository root is a Render Blueprint for the game server. It sets up:
+
+- the build (`npm ci --omit=dev`) and the start command (`npm run server`);
+- the health check (`/__healthcheck`);
+- Node 22, the region and the plan.
+
+Render gives the service HTTPS and sets `PORT` (10000), and the server listens on that port.
+
+1. Push the repository to GitHub, including `render.yaml`.
+2. In the Render Dashboard choose **New → Blueprint**, connect the repository and apply the Blueprint. Render creates a web service called `nitro-mayhem-server` and deploys it.
+3. When the deploy is live, open `https://<service-name>.onrender.com/__healthcheck` in a browser. It should show `OK`. The service's address is on its page in the Dashboard.
+4. Point the client at `wss://<service-name>.onrender.com` (next section). The address must start with `wss://`: Render redirects plain `ws://` connections, and WebSocket clients do not follow the redirect.
+
+Things to know:
+
+- **Region.** `render.yaml` uses `singapore`. Render cannot move a service to another region, so change the value before the first apply. Moving later means a new service, a new address and a new client build.
+- **The free plan is for testing.**
+  - A free service stops after 15 minutes without incoming requests or WebSocket messages, and takes about a minute to start again. The first join after a quiet spell can be slow or fail. Open the health check address first and wait for `OK`.
+  - Free services get 0.1 CPU and a monthly allowance of instance hours, and Render can restart them at any time.
+  - Before real players arrive, change `plan` to a paid instance type (for example `0.5c-512mb`). Check the current prices on Render's pricing page.
+- **Deploys end matches.** A deploy replaces the server and closes every connection. `buildFilter` only deploys automatically for changes to the server: `server/`, `shared/`, the root `package.json`, `package-lock.json` and `render.yaml`. Client-only commits do not restart it.
+- **One instance.** Rooms live in one process's memory (see above), so the service must not be scaled to more instances.
+
+### Pointing the client on Vercel at the server
+
+`VITE_SERVER_URL` is read when the client is **built**, not when the page runs.
+
+1. In the Vercel project open **Settings → Environment Variables**.
+2. Add `VITE_SERVER_URL` with the value `wss://<service-name>.onrender.com`. Choose Production, and also Preview if preview builds should play online.
+3. Redeploy the latest deployment so a new build picks the variable up. Changing the variable alone does not change the live site.
+4. Open the site and choose **Online**. The ping in the HUD should show a number of milliseconds. Then try a private room from two devices on different networks.
 
 The game portal SDK (ads, loading events, gameplay start and stop) is not integrated yet; that is Phase 7. Before uploading anywhere, check the portal's current developer requirements for file limits, SDK use and ad rules.
 

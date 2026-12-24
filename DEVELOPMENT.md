@@ -504,7 +504,10 @@ Follow-ups:
 - Win back frame rate on weak GPUs (known issue 1). The measured costs point at the searchlights and the damage smoke; Medium could drop or simplify them.
 - Balance the reward amounts and prices after real players have tried them. The numbers live in `shared/src/config/progression.js` and `cosmetics.js`.
 - Accounts and a server-side profile, with the portal SDK (Phase 7). Until then the server works out online rewards, but they are stored in the browser.
-- Host the game server: choose a provider and a region, set up TLS, and build the client with `VITE_SERVER_URL` (see README). This costs money every month and is the owner's decision.
+- Host the game server. A Render Blueprint (`render.yaml`: free plan, Singapore, Node 22, health check) is ready, and the README has the steps.
+  - The owner creates the service from it on Render.
+  - The owner sets `VITE_SERVER_URL` in Vercel and redeploys the client.
+  - The free plan sleeps when nobody plays, so it is for testing only. Before launch: a paid instance type, and a region near most of the portal's players. A different region means a new service and a new client build.
 - Play online with real people on real networks and phones, and measure how many rooms one server process can hold.
 - Lag compensation for abilities: the server judges hits where karts are on the server, not where the shooter saw them.
 - An idea for the owner: rewarded ads that give coins could come with the portal SDK in Phase 7.
