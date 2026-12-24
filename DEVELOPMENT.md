@@ -671,6 +671,7 @@ Current phase: Phase 6, Content Expansion. Part 6.1 (vehicle classes) is done. I
 23. **The multiplayer client library adds about 80 KB** gzipped to the game code.
 24. **The server does not check class unlocks.** Unlocks live in the browser profile (issue 15), so a player who edits their save can drive a class above their level online. Every class is a side-grade, so this gives no clear advantage. It needs server-side profiles (Phase 7).
 25. **Class balance is measured with bots only.** In 60 bot matches the Hover Runner averaged place 4.04 and the Speedster 4.89 (4.5 is even). Bots favour some classes (tight turns help them aim), and real players may not. Final tuning is part 6.6.
+26. **The online browser tests miss their timing limits on a busy machine.** Two of them check how far a kart moves in 250 ms and how close two players' views of a kart are. With 11 of 12 CPU cores taken by another program during Phase 6.2, they failed in about half the tries, for the Phase 6.1 build as well. They should be run again on an idle machine before release.
 
 ## Test results (2026-12-24, Phase 6.2)
 
@@ -686,15 +687,18 @@ Environment: the same machine and browser as Phase 5. Another program (a video r
   - Vents warn, then erupt: the blast burns a kart over the vent and throws it up, and leaves a kart beside the vent alone.
   - Two full headless bot battles: more than 15 eliminations each, no kart standing still for 6 s, lava kills more than none and under 35 % of all deaths, bots spend over a minute in the Core and use the lifts and tile bridges. The same seed replays the same match.
 
-**Browser tests:** `npx playwright test` runs 36 tests: 25 desktop, 7 mobile and 4 online.
+**Browser tests:** `npx playwright test` runs 37 tests: 25 desktop, 7 mobile and 5 online. The full run below had 36; the fifth online test was added after it.
 - The full run took 6.4 minutes: 33 passed and 3 failed.
   - "Title screen fits a landscape phone": the new Arena row pushed the buttons 14 px below the 360 px screen. Fixed (see the bugs below).
   - Two online tests missed timing limits while the other program loaded the machine: the host saw the friend's kart 4.9 m from where the friend had it (the limit is 4 m), and a prediction error of 3.2 m with 150 ms of lag (the limit is 0.1 m).
   - After the fix, the mobile and online projects ran again: all 11 passed.
+  - In later runs the same two online tests missed again, in 3 of 4 tries, by small margins (0.18–0.29 m moved where 0.3 m is needed; 4.1–5.2 m apart where 4 m is allowed). The new online test passed.
+  - **The Phase 6.1 build misses the same way under the same load.** Built from commit 904cc75 in a separate folder and run back to back with this phase's build, it failed 1 of 4 tries of these two tests, and one of its measured starts moved only 0.1 m with a 0.7 m prediction error. Both builds had the same frame times in the online lobby (29–34 ms on average, with 1–6 frames over 83 ms, after which the game drops time). The server step also costs what it did (0.37–0.43 ms for eight karts on Neon Circuit). The misses come from the load, not from this phase; see known issue 26.
 - New in Phase 6.2:
 
   | Project | Test |
   | --- | --- |
+  | online | New. With Volcano Core picked, Quick Play still runs Neon Circuit on the server and in the client; the kart drives and the prediction stays on the server's path. After leaving, the title shows Volcano Core again. |
   | desktop | New. Volcano Core is picked on the title and the live arena behind the menu is rebuilt; the Play label names it. The choice is kept after a reload. A bot battle on it has 8 karts, under 300 draw calls and within the triangle budget. Dropped into the north moat, the kart gets a `lavaEnter` event, lava damage and the LAVA! GET OUT toast. Back on the title, Neon Circuit can be picked again. |
 
 **Frame rate:** an eight-kart Bot Battle at 1280×720, the average of seconds 3–10 after the start (`perfcmp` script, same session).
