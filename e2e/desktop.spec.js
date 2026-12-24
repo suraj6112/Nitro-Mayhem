@@ -220,7 +220,8 @@ test('sound starts on the first click, follows the engine and mutes with M', asy
   expect((await telemetry(page)).audio.state).toBe('locked');
   await startDriving(page);
   await expect.poll(async () => (await telemetry(page)).audio.state).toBe('running');
-  expect((await telemetry(page)).audio.music).toBe('menu');
+  // The music starts on the next frame after the audio context does.
+  await expect.poll(async () => (await telemetry(page)).audio.music).toBe('menu');
 
   await placeKart(page, OPEN_LANE, EAST);
   const idle = (await telemetry(page)).audio;
