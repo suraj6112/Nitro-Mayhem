@@ -3,6 +3,8 @@ import { MatchSession, PLAYER_ID } from '../src/match/MatchSession.js';
 import { MATCH_MODES } from '../src/config/match.js';
 import { COMBAT } from '../src/config/combat.js';
 import { createInput } from '../src/vehicle/input.js';
+import { withPlaces } from '../src/match/Match.js';
+import { buildMatchReport } from '../src/progression/MatchTracker.js';
 
 const ofType = (events, type) => events.filter((e) => e.type === type);
 
@@ -90,5 +92,39 @@ describe('bot battle match', () => {
     stepFor(s, 1, { ...createInput(), throttle: 1 });
     expect(s.match.state).toBe('playing');
     expect(s.player.speed).toBeGreaterThan(5);
+  });
+});
+
+describe('final places', () => {
+  const row = (rank, o = {}) => ({
+    id: `k${rank}`, rank, score: 0, eliminations: 0, deaths: 0, damage: 0, assists: 0, driftPoints: 0, bestStreak: 0, ...o,
+  });
+  const tracker = {
+    bestDrift: 0, longestAir: 0, abilityKinds: new Set(), abilitiesUsed: 0, tier3Drifts: 0, bigAirs: 0,
+    capsules: 0, pods: 0, nearMisses: 0, gates: 0,
+  };
+  const report = (standing) => buildMatchReport({ standing, players: 2, tracker, difficulty: 'normal', mode: 'online', duration: 60 });
+
+  it('are shared on a dead heat, at the lower place', () => {
+    expect(withPlaces([row(1), row(2), row(3, { deaths: 1 })]).map((r) => r.place)).toEqual([2, 2, 3]);
+    expect(withPlaces([row(1, { score: 50 }), row(2), row(3), row(4)]).map((r) => r.place)).toEqual([1, 4, 4, 4]);
+  });
+
+  it('follow the real tiebreaks', () => {
+    const rows = withPlaces([row(1, { score: 100, eliminations: 2 }), row(2, { score: 100, eliminations: 1 }), row(3, { score: 100, eliminations: 1, damage: 5 })]);
+    expect(rows.map((r) => r.place)).toEqual([1, 2, 3]);
+  });
+
+  it('make a draw nobody\'s win: two people idling cannot farm wins', () => {
+    const [a, b] = withPlaces([row(1), row(2)]);
+    for (const r of [report(a), report(b)]) {
+      expect(r.rank).toBe(2);
+      expect(r.won).toBe(false);
+      expect(r.stats.wins).toBe(0);
+      expect(r.stats.flawlessWins).toBe(0);
+    }
+    const lead = report(withPlaces([row(1, { score: 10 }), row(2)])[0]);
+    expect(lead).toMatchObject({ rank: 1, won: true });
+    expect(lead.stats.wins).toBe(1);
   });
 });

@@ -402,7 +402,8 @@ export class Game {
         this.wireNet(net);
         this.swapSession(new NetSession({ R: this.rapier, arena: NEON_CIRCUIT, net, snap }));
       } catch (err) {
-        console.warn(err);
+        // Expected often enough (a wrong code, a full room): the title shows the reason.
+        console.info('Could not join the online room:', err?.message ?? err);
         if (this.net === net) this.net = null;
         await net.leave();
         this.store.getState().setOnline(null);

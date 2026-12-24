@@ -155,7 +155,10 @@ describe('game server', () => {
     expect(round).toBe(1);
     expect(report).toMatchObject({ mode: 'online', difficulty: 'normal', players: 8 });
     expect(report.stats.matches).toBe(1);
-    expect(report.rank).toBe(end.results.findIndex((r) => r.id === `k${a.snap.ownSlot}`) + 1);
+    // The final place: shared with anyone level on every tiebreak.
+    const mine = end.results.find((r) => r.id === `k${a.snap.ownSlot}`);
+    expect(report.rank).toBe(mine.place);
+    expect(report.won).toBe(mine.place === 1 && mine.score > 0);
     await until(() => a.snap.round === 2, 6000, 'next round');
     expect(phaseOf(a)).toBe('waiting');
     // The bots of the last match left; the person kept their seat.

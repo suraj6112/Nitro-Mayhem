@@ -133,7 +133,9 @@ export default function ResultsScreen({ game }) {
   if (!results) return null;
   const { standings, difficulty, rewards, online } = results;
   const me = standings.find((r) => r.isPlayer);
-  const won = me?.rank === 1;
+  // Final places are shared on a dead heat, and a win needs points.
+  const placeOf = (r) => r.place ?? r.rank;
+  const won = me ? placeOf(me) === 1 && me.score > 0 : false;
   const podium = PODIUM_ORDER.map((i) => standings[i]).filter(Boolean);
   const awards = awardsFor(standings);
   return (
@@ -143,7 +145,7 @@ export default function ResultsScreen({ game }) {
           <h2 id="results-title" className={won ? 'won' : ''}>{won ? 'Victory!' : 'Match over'}</h2>
           {me && (
             <div className={`results-place ${won ? 'won' : ''}`}>
-              <span className="place-big">{ORDINAL(me.rank)}</span>
+              <span className="place-big">{ORDINAL(placeOf(me))}</span>
               <span className="place-sub">of {standings.length} · {online ? 'Online Battle' : `Bot Battle · ${difficulty}`}</span>
             </div>
           )}
@@ -160,7 +162,7 @@ export default function ResultsScreen({ game }) {
                       <span className="podium-name">{r.name}</span>
                       <span className="podium-score"><Score value={r.score} delay={delay + 250} /></span>
                     </div>
-                    <div className="podium-block"><span>{r.rank}</span></div>
+                    <div className="podium-block"><span>{placeOf(r)}</span></div>
                   </div>
                 );
               })}
@@ -198,7 +200,7 @@ export default function ResultsScreen({ game }) {
               <tbody>
                 {standings.map((r, i) => (
                   <tr key={r.id} className={r.isPlayer ? 'me' : ''} style={{ '--delay': `${900 + i * 45}ms` }}>
-                    <td className="col-rank">{r.rank}</td>
+                    <td className="col-rank">{placeOf(r)}</td>
                     <td className="col-name">
                       <i className="sb-dot" style={{ background: r.paint }} />
                       {r.isBot && <span className="bot-tag">BOT</span>}

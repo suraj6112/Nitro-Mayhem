@@ -33,7 +33,7 @@ test('title screen fits a landscape phone', async ({ page }) => {
   const vp = page.viewportSize();
   expect((await telemetry(page)).preset).toBe('medium');
   await settleAnimations(page);
-  for (const name of [/^Play/, 'Garage', /^Challenges/, 'Free Drive', 'Settings']) {
+  for (const name of [/^Play/, /^Online/, 'Private room', 'Garage', /^Challenges/, 'Free Drive', 'Settings']) {
     const box = await page.getByRole('button', { name }).boundingBox();
     expect(box.y + box.height).toBeLessThanOrEqual(vp.height);
     expect(box.x + box.width).toBeLessThanOrEqual(vp.width);
@@ -214,6 +214,42 @@ test('phones play fullscreen and landscape: leaving either pauses the match', as
   await expect(page.getByRole('dialog', { name: 'Turn your phone sideways' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Resume' }).tap();
   await expect.poll(screen).toBe('playing');
+});
+
+test('online: the private room dialog and the lobby fit a landscape phone', async ({ page }) => {
+  const vp = page.viewportSize();
+  await page.getByRole('button', { name: 'Private room' }).tap();
+  const dialog = page.getByRole('dialog', { name: 'Private room' });
+  await settleAnimations(page);
+  for (const name of ['New name', 'Create room', 'Join room', 'Close']) {
+    await expect(dialog.getByRole('button', { name })).toBeInViewport({ ratio: 1 });
+  }
+  await expect(dialog.getByLabel('Room code')).toBeInViewport({ ratio: 1 });
+  await shoot(page, 'mobile-online-private-room');
+  await dialog.getByRole('button', { name: 'Close' }).tap();
+  await expect(dialog).toBeHidden();
+
+  // Quick Play in one tap; the lobby sits clear of the thumbs and the HUD.
+  await page.getByRole('button', { name: /^Online/ }).tap();
+  await waitForTelemetry(page, (t) => t.screen === 'playing' && t.online?.status === 'connected', { timeout: 15_000 });
+  const lobby = page.locator('.lobby-panel');
+  await expect(lobby).toContainText('Quick Play');
+  await settleAnimations(page);
+  const panel = await lobby.boundingBox();
+  expect(panel.x).toBeGreaterThanOrEqual(0);
+  expect(panel.x + panel.width).toBeLessThanOrEqual(vp.width);
+  expect(panel.y + panel.height).toBeLessThanOrEqual(vp.height);
+  for (const selector of ['.btn-gas', '.btn-brake', '.btn-drift', '.btn-nitro', '.btn-ability', '.match-timer', '.minimap', '.vitals', '.scoreboard']) {
+    const box = await page.locator(selector).boundingBox();
+    expect(overlaps(panel, box), `lobby overlaps ${selector}`).toBe(false);
+  }
+  expectRenderedScene(expect, await shoot(page, 'mobile-online-lobby'));
+  await page.locator('.hud-pause').tap();
+  const menu = page.getByRole('dialog', { name: 'Menu' });
+  await expect(menu.getByRole('button', { name: 'Leave match' })).toBeInViewport({ ratio: 1 });
+  await shoot(page, 'mobile-online-menu');
+  await menu.getByRole('button', { name: 'Leave match' }).tap();
+  await waitForTelemetry(page, (t) => t.screen === 'title' && t.online === null, { timeout: 15_000 });
 });
 
 test('the garage and challenges fit a landscape phone and work by touch', async ({ page }) => {

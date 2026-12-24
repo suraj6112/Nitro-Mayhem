@@ -67,11 +67,27 @@ export default defineConfig({
       testMatch: /mobile\.spec\.js/,
       use: { ...devices['Pixel 7 landscape'], browserName: 'chromium' },
     },
+    {
+      name: 'online',
+      testMatch: /online\.spec\.js/,
+      use: { browserName: 'chromium', viewport: { width: 1280, height: 720 } },
+    },
   ],
-  webServer: {
-    command: 'npm run preview',
-    url: 'http://127.0.0.1:4173',
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: 'npm run preview',
+      url: 'http://127.0.0.1:4173',
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+    },
+    {
+      // The game server for online tests, with short waits and matches. Its own
+      // instance every run (a server someone left running has the long timings).
+      command: 'npm run server',
+      url: 'http://127.0.0.1:2567/__healthcheck',
+      reuseExistingServer: false,
+      timeout: 30_000,
+      env: { PORT: '2567', QUICK_PLAY_WAIT: '3', MATCH_SECONDS: '20' },
+    },
+  ],
 });

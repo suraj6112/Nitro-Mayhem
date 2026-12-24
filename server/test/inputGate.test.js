@@ -33,6 +33,78 @@ describe('InputGate', () => {
     expect(gate.next().throttle).toBe(0);
   });
 
+  it('skips late inputs that piled up after a repeated step, one for each repeat', () => {
+    const gate = new InputGate(0);
+    gate.receive(encodeInputs(1, [drive(), drive()]), 0);
+    gate.next();
+    gate.next();
+    expect(gate.settled).toBe(true);
+    // The next packet is late: the server repeats input 2 for one step.
+    gate.next();
+    expect(gate.debt).toBe(1);
+    expect(gate.ack).toBe(2);
+    expect(gate.settled).toBe(false);
+    // Then two packets at once: four inputs where two were due.
+    gate.receive(encodeInputs(3, [drive(), drive()]), 0.06);
+    gate.receive(encodeInputs(5, [drive(), drive()]), 0.06);
+    gate.next();
+    // Input 3 is skipped for the repeated step; the kart is again one step per input.
+    expect(gate.ack).toBe(4);
+    expect(gate.debt).toBe(0);
+    expect(gate.skipped).toBe(1);
+    expect(gate.settled).toBe(true);
+    expect(gate.queue.map((q) => q.seq)).toEqual([5, 6]);
+  });
+
+  it('drops a debt that no late input makes up: that client lost the time', () => {
+    const gate = new InputGate(0);
+    let seq = 1;
+    gate.receive(encodeInputs(seq, [drive(), drive()]), 0);
+    seq += 2;
+    gate.next();
+    gate.next();
+    gate.next(); // a repeat the client never makes up
+    expect(gate.debt).toBe(1);
+    const settled = [];
+    for (let i = 0; i < 8; i++) {
+      gate.receive(encodeInputs(seq, [drive(), drive()]), 0.1 + i / 30);
+      seq += 2;
+      gate.next();
+      settled.push(gate.settled);
+      gate.next();
+      settled.push(gate.settled);
+    }
+    expect(gate.debt).toBe(0);
+    expect(gate.skipped).toBe(0);
+    // Unsettled while the debt was open, settled once it was dropped.
+    expect(settled.slice(0, 4).every((s) => !s)).toBe(true);
+    expect(settled.slice(-4).every(Boolean)).toBe(true);
+  });
+
+  it('skips nothing for a client that keeps its pace', () => {
+    const gate = new InputGate(0);
+    let seq = 1;
+    for (let i = 0; i < 600; i++) {
+      gate.receive(encodeInputs(seq, [drive(), drive()]), i / 30);
+      seq += 2;
+      gate.next();
+      gate.next();
+    }
+    expect(gate.skipped).toBe(0);
+    expect(gate.queue.length).toBe(0);
+  });
+
+  it('forgets the repeats of a long silence', () => {
+    const gate = new InputGate(0);
+    gate.receive(encodeInputs(1, [drive()]), 0);
+    gate.next();
+    for (let i = 0; i < NET.inputStarveSteps + 5; i++) gate.next();
+    expect(gate.debt).toBe(0);
+    gate.receive(encodeInputs(2, [drive(), drive(), drive(), drive()]), 1);
+    gate.next();
+    expect(gate.ack).toBe(2);
+  });
+
   it('ignores repeated sequence numbers', () => {
     const gate = new InputGate(0);
     gate.receive(encodeInputs(1, [drive(), drive()]), 0);

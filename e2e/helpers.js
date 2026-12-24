@@ -12,7 +12,7 @@ const IGNORED_CONSOLE = [/GL Driver Message/i, /GPU stall due to ReadPixels/i];
  * Opens the game with the debug hook (`?debug` exposes window.__nitro) and waits for
  * the title screen. Returns a live list of page errors, console errors and warnings.
  */
-export async function openGame(page) {
+export async function openGame(page, url = '/?debug') {
   const problems = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
@@ -20,7 +20,7 @@ export async function openGame(page) {
     const text = m.text();
     if (!IGNORED_CONSOLE.some((re) => re.test(text))) problems.push(`${m.type()}: ${text}`);
   });
-  await page.goto('/?debug');
+  await page.goto(url);
   await waitForTitle(page);
   return problems;
 }

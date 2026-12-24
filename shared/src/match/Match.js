@@ -129,9 +129,22 @@ export class Match {
     this.sim.inputLocked = true;
     // Karts still coast after the final whistle: nothing they hit may count any more.
     this.sim.combat.enabled = false;
-    this.results = this.standings();
+    this.results = withPlaces(this.standings());
     this.sim.emit('matchEnd', { results: this.results });
   }
+}
+
+/**
+ * Final places. Karts level on every tiebreak (score, takedowns, deaths, damage) share
+ * the lower of their places: the seat order that ranks them on the scoreboard decides
+ * nothing, so a draw is nobody's win (two people idling in a room cannot farm wins).
+ */
+export function withPlaces(rows) {
+  const level = (a, b) => a.score === b.score && a.eliminations === b.eliminations
+    && a.deaths === b.deaths && a.damage === b.damage;
+  const out = rows.map((r) => ({ ...r, place: r.rank }));
+  for (let i = out.length - 2; i >= 0; i--) if (level(out[i], out[i + 1])) out[i].place = out[i + 1].place;
+  return out;
 }
 
 function freshStats(p) {

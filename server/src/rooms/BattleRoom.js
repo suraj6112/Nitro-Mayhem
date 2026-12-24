@@ -57,6 +57,8 @@ export class BattleRoom extends Room {
     this.epochCounter = 0;
     this.writer = new ByteWriter(4096);
     this.ownWriter = new ByteWriter(4096);
+    // Each person's own kart as it was when their latest input was applied.
+    this.own = Array.from({ length: NET.maxPlayers }, () => ({ writer: new ByteWriter(512), ack: 0, warp: -1, round: 0, valid: false }));
     this.newRound(this.timings.quickPlayWait);
 
     this.onMessageBytes(MSG.input, (client, bytes) => this.onInput(client, bytes));
@@ -101,6 +103,7 @@ export class BattleRoom extends Room {
     if (i < 0) throw new Error('This room is full.');
     this.seatOf.set(client.sessionId, i);
     this.gates[i] = new InputGate(this.now());
+    this.own[i].valid = false;
     if (this.state.hostSeat < 0) this.state.hostSeat = i;
     this.state.seats[i].connected = true;
     this.syncSeats();
@@ -127,6 +130,7 @@ export class BattleRoom extends Room {
     if (i === undefined) return;
     this.state.seats[i].connected = true;
     this.gates[i]?.reset(this.now());
+    this.own[i].valid = false;
   }
 
   onLeave(client) {
@@ -177,6 +181,7 @@ export class BattleRoom extends Room {
   tick() {
     const m = this.match;
     m.step((i) => this.gates[i]?.next() ?? IDLE);
+    this.captureOwn();
     this.ticks += 1;
     if (m.phase !== this.state.phase) {
       this.state.phase = m.phase;
@@ -194,6 +199,29 @@ export class BattleRoom extends Room {
     }
   }
 
+  /**
+   * Keeps each person's own kart state from the step that used their latest input, so
+   * the state a snapshot acknowledges is the one their prediction reached with that
+   * input (a step that repeated an old input is not on the client's timeline). Warps,
+   * wrecks and new rounds are taken at once.
+   */
+  captureOwn() {
+    const m = this.match;
+    for (let i = 0; i < this.gates.length; i++) {
+      const gate = this.gates[i];
+      if (!gate) continue;
+      const own = this.own[i];
+      const seat = m.seats[i];
+      const fresh = !own.valid || own.round !== this.round || own.warp !== seat.warp || !m.vehicles[i].alive;
+      if (!fresh && !gate.settled) continue;
+      m.writeOwn(own.writer.reset(), i);
+      own.ack = gate.ack;
+      own.warp = seat.warp;
+      own.round = this.round;
+      own.valid = true;
+    }
+  }
+
   sendSnapshots() {
     const m = this.match;
     const shared = this.writer;
@@ -205,11 +233,13 @@ export class BattleRoom extends Room {
     for (const client of this.clients) {
       const i = this.seatOf.get(client.sessionId);
       if (i === undefined) continue;
+      const own = this.own[i];
       const w = this.ownWriter.reset();
       w.raw(sharedBytes);
-      m.writeOwn(w, i);
+      if (own.valid) w.raw(own.writer.bytesView.subarray(0, own.writer.offset));
+      else m.writeOwn(w, i);
       const bytes = w.bytes();
-      personalizeSnapshot(bytes, this.gates[i]?.ack ?? 0, i);
+      personalizeSnapshot(bytes, own.valid ? own.ack : (this.gates[i]?.ack ?? 0), i);
       client.sendBytes(MSG.snapshot, bytes);
     }
   }

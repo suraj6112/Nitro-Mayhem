@@ -271,10 +271,10 @@ describe('a real match', () => {
     while (s.match.state !== 'ended') s.step(null);
     const r = s.report();
     const standing = s.match.results.find((x) => x.id === PLAYER_ID);
-    expect(r).toMatchObject({ mode: 'botBattle', difficulty: 'normal', players: 8, rank: standing.rank, score: standing.score });
+    expect(r).toMatchObject({ mode: 'botBattle', difficulty: 'normal', players: 8, rank: standing.place, score: standing.score });
     expect(r.stats).toMatchObject({
       matches: 1, eliminations: standing.eliminations, deaths: standing.deaths, driftPoints: standing.driftPoints,
-      wins: standing.rank === 1 ? 1 : 0, playTime: 180,
+      wins: standing.place === 1 && standing.score > 0 ? 1 : 0, playTime: 180,
     });
     // A bot driving the player's kart uses abilities and picks things up.
     expect(r.stats.abilitiesUsed).toBeGreaterThan(0);

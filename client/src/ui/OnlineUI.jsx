@@ -67,7 +67,7 @@ export function PrivateRoomDialog({ game, onClose }) {
   };
   return (
     <div
-      className="overlay"
+      className="overlay private-room-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="private-room-heading"

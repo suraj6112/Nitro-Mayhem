@@ -60,13 +60,15 @@ export class MatchTracker {
  * row from Match.standings(); stats use the same keys as MATCH_STATS.
  */
 export function buildMatchReport({ standing, players, tracker, difficulty, mode, duration }) {
-  const won = standing.rank === 1;
+  // The final place (shared on a dead heat); a win takes a lead and at least one point.
+  const rank = standing.place ?? standing.rank;
+  const won = rank === 1 && standing.score > 0;
   const t = tracker;
   return {
     mode,
     difficulty,
     players,
-    rank: standing.rank,
+    rank,
     won,
     score: standing.score,
     bestStreak: standing.bestStreak,
@@ -76,7 +78,7 @@ export function buildMatchReport({ standing, players, tracker, difficulty, mode,
     stats: {
       matches: 1,
       wins: won ? 1 : 0,
-      top3: standing.rank <= 3 ? 1 : 0,
+      top3: rank <= 3 ? 1 : 0,
       eliminations: standing.eliminations,
       assists: standing.assists,
       deaths: standing.deaths,

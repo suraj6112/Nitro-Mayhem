@@ -10,6 +10,14 @@ const MAX_BAD_MESSAGES = 20;
  * small burst), keeps at most `maxQueuedInputs` waiting, and hands the simulation
  * exactly one input per step. When nothing is waiting it repeats the last input, so a
  * late packet slows nobody down and a fast client cannot drive faster than the server.
+ *
+ * Each repeated step is a step the client never took. The gate remembers them (`debt`)
+ * and, once the late inputs pile up behind it, skips that many, so the kart keeps one
+ * server step per client input: prediction stays exact and the delay stays short.
+ * While a debt is open the kart is a step off the client's timeline, so `settled` is
+ * false and the room keeps sending the player the state from before it. A debt no late
+ * input shows up for within `maxQueuedInputs` steps was real lost time (a client that
+ * stalled and skipped ahead): it is dropped, and the client corrects once.
  */
 export class InputGate {
   constructor(now = 0, net = NET) {
@@ -23,6 +31,11 @@ export class InputGate {
     this.excess = [];
     this.badMessages = 0;
     this.starved = 0;
+    this.debt = 0;
+    this.debtAge = 0;
+    this.skipped = 0;
+    // True after a step that used a new input with no repeats left to make up.
+    this.settled = false;
   }
 
   /**
@@ -50,7 +63,10 @@ export class InputGate {
       this.queue.push({ seq, input: inputs[i] });
     }
     // Too far ahead: the oldest inputs go, so the player's delay stays short.
-    while (this.queue.length > this.net.maxQueuedInputs) this.queue.shift();
+    while (this.queue.length > this.net.maxQueuedInputs) {
+      this.queue.shift();
+      if (this.debt > 0) this.debt -= 1;
+    }
     if (refused > 0) {
       this.excess.push({ at: now, count: refused });
       const since = now - this.net.floodWindow;
@@ -73,22 +89,39 @@ export class InputGate {
    * (never its one-shot recover); when nothing comes for a while the kart lets go.
    */
   next() {
+    if (this.debt > 0 && ++this.debtAge > this.net.maxQueuedInputs) this.debt = 0;
+    // More waiting than one packet's worth after repeated steps: those inputs came late.
+    while (this.debt > 0 && this.queue.length > this.net.inputsPerPacket) {
+      this.queue.shift();
+      this.debt -= 1;
+      this.skipped += 1;
+    }
     const item = this.queue.shift();
     if (item) {
       this.current = item.input;
       this.ack = item.seq;
       this.starved = 0;
+      this.settled = this.debt === 0;
       return this.current;
     }
+    this.settled = false;
     this.starved += 1;
     this.current.recover = false;
-    if (this.starved > this.net.inputStarveSteps) this.current = createInput();
+    if (this.starved > this.net.inputStarveSteps) {
+      // A long silence (a hidden tab, a lost connection): nothing to make up afterwards.
+      this.current = createInput();
+      this.debt = 0;
+    } else {
+      if (this.debt === 0) this.debtAge = 0;
+      this.debt += 1;
+    }
     return this.current;
   }
 
   /** The player is back after a drop: their client starts counting again. */
   reset(now) {
     this.queue.length = 0;
+    this.debt = 0;
     this.lastSeq = 0;
     this.ack = 0;
     this.current = createInput();
@@ -99,6 +132,7 @@ export class InputGate {
   /** Neutral input while the player is away. */
   idle() {
     this.queue.length = 0;
+    this.debt = 0;
     this.current = createInput();
   }
 }
