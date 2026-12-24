@@ -85,6 +85,27 @@ test('Quick Play: one click from the title into a room that bots fill', async ({
   await leaveMatch(page);
 });
 
+test('with Volcano Core picked, online rooms still play Neon Circuit and the title gets the volcano back', async ({ page }) => {
+  await page.getByRole('radio', { name: 'Volcano Core' }).click();
+  await waitForTelemetry(page, (t) => t.screen === 'title' && t.arenaView === 'volcano-core' && !t.busy, { timeout: 20_000 });
+
+  // Rooms are not synced per arena yet: the server and the client both run Neon Circuit.
+  await page.getByRole('button', { name: /^Online/ }).click();
+  const t = await connected(page);
+  expect(t.arena).toBe('neon-circuit');
+  expect(t.arenaView).toBe('neon-circuit');
+  await expect(page.locator('.mode-arena')).toHaveText('NEON CIRCUIT');
+  const before = await kartAt(page, 'player');
+  await drive(page, 1500);
+  expect(distance(before, await kartAt(page, 'player'))).toBeGreaterThan(5);
+  expect((await telemetry(page)).online.lastError).toBeLessThan(0.25);
+
+  await leaveMatch(page);
+  await waitForTelemetry(page, (t) => t.arena === 'volcano-core' && t.arenaView === 'volcano-core' && !t.busy, { timeout: 20_000 });
+  await expect(page.getByRole('radio', { name: 'Volcano Core' })).toHaveAttribute('aria-checked', 'true');
+  expectRenderedScene(expect, await shoot(page, 'online-back-to-volcano'));
+});
+
 test('private room: a friend joins with the invite link, the host starts, both see each other drive', async ({ page, browser }) => {
   test.setTimeout(150_000);
   // The host makes a room without bots.
