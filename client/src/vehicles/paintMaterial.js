@@ -1,16 +1,18 @@
 import * as THREE from 'three';
+import { getQuality } from '../rendering/quality.js';
 
-// The kart paint: a flat-shaded standard material with a finish (gloss, metallic,
-// matte, chrome, neon) and a decal pattern drawn in the shader from the model's own
-// coordinates, so decals need no textures or UVs and follow every body's shape.
-// All paint materials share one shader program; the decal is a uniform.
+// The kart paint: a physical material with a finish (gloss, metallic, matte, chrome,
+// neon) and a decal pattern drawn in the shader from the model's own coordinates, so
+// decals need no textures or UVs and follow every body's shape. Gloss, metallic and neon
+// paint carry a clear lacquer coat on presets that allow it. All paint materials share
+// one shader program; the decal is a uniform.
 
 export const FINISHES = {
-  gloss: { roughness: 0.32, metalness: 0.18, envMapIntensity: 0.7, emissive: 0.12 },
-  metallic: { roughness: 0.26, metalness: 0.62, envMapIntensity: 1.05, emissive: 0.1 },
-  matte: { roughness: 0.82, metalness: 0.04, envMapIntensity: 0.22, emissive: 0.07 },
-  chrome: { roughness: 0.16, metalness: 0.95, envMapIntensity: 0.95, emissive: 0.02 },
-  neon: { roughness: 0.38, metalness: 0.1, envMapIntensity: 0.5, emissive: 0.6 },
+  gloss: { roughness: 0.36, metalness: 0.05, envMapIntensity: 1, emissive: 0.05, clearcoat: 1, clearcoatRoughness: 0.05 },
+  metallic: { roughness: 0.3, metalness: 0.7, envMapIntensity: 1.1, emissive: 0.04, clearcoat: 1, clearcoatRoughness: 0.08 },
+  matte: { roughness: 0.78, metalness: 0.02, envMapIntensity: 0.6, emissive: 0.04, clearcoat: 0, clearcoatRoughness: 0 },
+  chrome: { roughness: 0.08, metalness: 1, envMapIntensity: 1.1, emissive: 0, clearcoat: 0, clearcoatRoughness: 0 },
+  neon: { roughness: 0.42, metalness: 0.05, envMapIntensity: 0.8, emissive: 0.6, clearcoat: 0.6, clearcoatRoughness: 0.12 },
 };
 
 export const DECAL_PATTERNS = { none: 0, stripes: 1, checker: 2, bolt: 3, flames: 4, claws: 5, circuit: 6 };
@@ -109,17 +111,26 @@ function onBeforeCompile(shader) {
   totalEmissiveRadiance += kd.rgb * kd.a * uDecalGlow;`);
 }
 
+/** The lacquer coat for a finish on the current preset (none where the preset saves it). */
+function applyClearcoat(mat, f, preset = getQuality()) {
+  const on = !preset || preset.clearcoat;
+  mat.clearcoat = on ? f.clearcoat : 0;
+  mat.clearcoatRoughness = f.clearcoatRoughness;
+}
+
 /** A new paint material. Each kart owns one; dispose it with the kart. */
 export function createPaintMaterial({ color = '#ff6a1a', finish = 'gloss', decal = null, envMap = null } = {}) {
-  const mat = new THREE.MeshStandardMaterial({ color, emissive: color, flatShading: true, vertexColors: true });
+  const mat = new THREE.MeshPhysicalMaterial({ color, emissive: color, vertexColors: true });
   mat.envMap = envMap;
   mat.userData.decal = {
     uDecal: { value: 0 },
     uDecalColor: { value: new THREE.Color('#ffffff') },
     uDecalGlow: { value: 0 },
   };
+  // The renderer calls this when the graphics preset changes.
+  mat.userData.applyQuality = (preset) => applyClearcoat(mat, FINISHES[mat.userData.finish] ?? FINISHES.gloss, preset);
   mat.onBeforeCompile = onBeforeCompile;
-  mat.customProgramCacheKey = () => 'kart-paint-1';
+  mat.customProgramCacheKey = () => 'kart-paint-2';
   setPaint(mat, { color, finish, decal });
   return mat;
 }
@@ -139,6 +150,8 @@ export function setPaint(mat, { color, finish, decal }) {
   mat.envMapIntensity = f.envMapIntensity;
   mat.emissiveIntensity = f.emissive;
   mat.userData.baseEmissive = f.emissive;
+  mat.userData.finish = FINISHES[finish] ? finish : 'gloss';
+  applyClearcoat(mat, f);
   const u = mat.userData.decal;
   u.uDecal.value = DECAL_PATTERNS[decal?.pattern] ?? 0;
   u.uDecalColor.value.set(decal?.color ?? '#ffffff');

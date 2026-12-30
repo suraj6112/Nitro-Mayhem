@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { getCosmetic, sanitizeLook } from '@nitro/shared';
-import { glowTexture } from '../rendering/textures.js';
+import { cached as cachedTexture, glowTexture, makeCanvas, toTexture } from '../rendering/textures.js';
 import { BODY_BUILDERS, KART_COLORS, buildChassis } from './parts/bodies.js';
 import { buildHead, buildTorso } from './parts/drivers.js';
 import { buildHoverPod, buildKit } from './parts/kits.js';
-import { mergeKeep } from './parts/shapes.js';
+import { creased, mergeKeep } from './parts/shapes.js';
 import { buildSpoiler } from './parts/spoilers.js';
 import { buildWheel } from './parts/wheels.js';
 import { createPaintMaterial } from './paintMaterial.js';
@@ -44,8 +44,8 @@ function acquireAssembly(cfg, look) {
     entry = {
       key,
       users: 0,
-      paint: mergeKeep([body.paint, spoiler.paint, kit?.paint]),
-      trim: mergeKeep([chassis, body.trim, spoiler.trim, torso, kit?.trim]),
+      paint: creased(mergeKeep([body.paint, spoiler.paint, kit?.paint])),
+      trim: creased(mergeKeep([chassis, body.trim, spoiler.trim, torso, kit?.trim])),
       glow: mergeKeep([body.glow, spoiler.glow, kit?.glow]),
       tail: body.tail,
       exhaust: body.exhaust,
@@ -66,32 +66,67 @@ function releaseAssembly(entry) {
   assemblies.delete(entry.key);
 }
 
-const headParts = (driver) => cached(`head:${driver.id}`, () => buildHead(driver));
-const wheelParts = (cfg, item) => cached(`wheel:${cfg.id}:${item.id}`, () => (cfg.model?.hover
-  ? buildHoverPod(item, cfg.wheels.radius)
-  : buildWheel(item, cfg.wheels.radius, cfg.wheels.width)));
+const headParts = (driver) => cached(`head:${driver.id}`, () => {
+  const head = buildHead(driver);
+  creased(head.trim);
+  return head;
+});
+const wheelParts = (cfg, item) => cached(`wheel:${cfg.id}:${item.id}`, () => {
+  const wheel = cfg.model?.hover
+    ? buildHoverPod(item, cfg.wheels.radius)
+    : buildWheel(item, cfg.wheels.radius, cfg.wheels.width);
+  creased(wheel.geometry);
+  return wheel;
+});
+
+/**
+ * Trim, chassis, pilot and wheels: one material whose roughness and metalness come from
+ * each vertex's surface (see shapes.js), so tyres are rubber, rims metal, visors glass.
+ */
+function surfaceMaterial(envMap) {
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 1, envMap, envMapIntensity: 1 });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = `attribute vec2 surface;\nvarying vec2 vSurface;\n${shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      '#include <begin_vertex>\n  vSurface = surface;',
+    )}`;
+    shader.fragmentShader = `varying vec2 vSurface;\n${shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor *= vSurface.x;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor *= vSurface.y;')}`;
+  };
+  mat.customProgramCacheKey = () => 'kart-surface-1';
+  return mat;
+}
 
 // Materials without per-kart state are shared by every kart (one set per environment map).
 const sharedMaterials = new Map();
 function materialsFor(envMap) {
   let mats = sharedMaterials.get(envMap);
   if (!mats) {
-    const trim = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.45, flatShading: true });
-    trim.envMap = envMap;
-    trim.envMapIntensity = 0.55;
-    mats = {
-      trim,
-      glow: new THREE.MeshBasicMaterial({ vertexColors: true }),
-      wheel: new THREE.MeshStandardMaterial({
-        vertexColors: true, roughness: 0.7, metalness: 0.3, flatShading: true, envMap, envMapIntensity: 0.4,
-      }),
-    };
+    const trim = surfaceMaterial(envMap);
+    mats = { trim, glow: new THREE.MeshBasicMaterial({ vertexColors: true }), wheel: trim };
     sharedMaterials.set(envMap, mats);
   }
   return mats;
 }
 
 let underglowGeometry = null;
+let contactGeometry = null;
+
+/** A soft dark blob: the occlusion right under a kart, which grounds it on every preset. */
+function contactTexture() {
+  return cachedTexture('kart-contact', () => {
+    const size = 128;
+    const [c, ctx] = makeCanvas(size, size);
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(0,0,0,1)');
+    g.addColorStop(0.45, 'rgba(0,0,0,0.75)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    return toTexture(c, { repeat: false });
+  });
+}
 
 /**
  * A kart model for a vehicle config and a look. `paint` is the colour and `finish` the
@@ -180,7 +215,21 @@ export function createKartModel(cfg, { paint = '#ff6a1a', finish = 'gloss', look
   underglow.renderOrder = 3;
   rig.add(underglow);
 
-  const ownMaterials = [paintMat, tailMat, exhaustMat, underglowMat];
+  // --- Contact shadow -------------------------------------------------------------
+  if (!contactGeometry) contactGeometry = new THREE.PlaneGeometry(2.3, 3.9);
+  const contactMat = new THREE.MeshBasicMaterial({
+    map: contactTexture(), color: '#000000', transparent: true, depthWrite: false, opacity: 0.5,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  const contact = new THREE.Mesh(contactGeometry, contactMat);
+  contact.rotation.x = -Math.PI / 2;
+  contact.position.y = underglow.position.y - 0.02;
+  contact.scale.setScalar(scale);
+  contact.renderOrder = 2;
+  contact.name = 'contact-shadow';
+  rig.add(contact);
+
+  const ownMaterials = [paintMat, tailMat, exhaustMat, underglowMat, contactMat];
   const meshes = [paintMesh, trimMesh, glowMesh, tailMesh, exhaustMesh, headTrimMesh, headGlowMesh, ...wheels.map((w) => w.spin), ...wheelGlows];
   let disposed = false;
   return {
@@ -193,12 +242,13 @@ export function createKartModel(cfg, { paint = '#ff6a1a', finish = 'gloss', look
     hover: !!cfg.model?.hover,
     scale,
     exhausts: assembly.exhausts,
-    materials: { paint: paintMat, tail: tailMat, exhaust: exhaustMat, underglow: underglowMat },
+    materials: { paint: paintMat, tail: tailMat, exhaust: exhaustMat, underglow: underglowMat, contact: contactMat },
     ownMaterials,
     meshes,
     // Which meshes cast shadows normally (restored after Phase Shift).
     shadowCasters: new Set([paintMesh, trimMesh, headTrimMesh, ...wheels.map((w) => w.spin)]),
     underglow,
+    contact,
     dispose() {
       if (disposed) return;
       disposed = true;

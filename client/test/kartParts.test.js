@@ -31,7 +31,7 @@ describe('kart parts', () => {
       const body = BODY_BUILDERS[bodyItem.id]();
       expect(body.exhausts).toHaveLength(2);
       for (const key of ['paint', 'trim', 'glow']) {
-        expect(attrs(body[key]), `${bodyItem.id} ${key}`).toBe('color,position');
+        expect(attrs(body[key]), `${bodyItem.id} ${key}`).toBe('color,position,surface');
         expect(tris(body[key]), `${bodyItem.id} ${key}`).toBeGreaterThan(0);
         expect(finite(body[key])).toBe(true);
       }
@@ -41,7 +41,7 @@ describe('kart parts', () => {
         const trim = mergeKeep([chassis, body.trim, spoiler.trim, torso]);
         const glow = mergeKeep([body.glow, spoiler.glow]);
         for (const g of [paint, trim, glow]) {
-          expect(attrs(g)).toBe('color,position');
+          expect(attrs(g)).toBe('color,position,surface');
           expect(finite(g)).toBe(true);
         }
         counts[`${bodyItem.id}/${spoilerItem.id}`] = tris(paint) + tris(trim) + tris(glow) + tris(body.tail) + tris(body.exhaust);
@@ -54,7 +54,7 @@ describe('kart parts', () => {
   it('builds every wheel style and driver head', () => {
     for (const item of cosmeticsIn('wheels')) {
       const { geometry, glow } = buildWheel(item, cfg.wheels.radius, cfg.wheels.width);
-      expect(attrs(geometry)).toBe('color,position');
+      expect(attrs(geometry)).toBe('color,position,surface');
       expect(finite(geometry)).toBe(true);
       expect(tris(geometry), item.id).toBeLessThan(2500);
       expect(!!glow, item.id).toBe(!!item.glow);
@@ -64,7 +64,7 @@ describe('kart parts', () => {
       expect(tris(head.trim), item.id).toBeGreaterThan(0);
       expect(tris(head.glow), item.id).toBeGreaterThan(0);
       expect(finite(head.trim) && finite(head.glow)).toBe(true);
-      expect(attrs(buildTorso(item))).toBe('color,position');
+      expect(attrs(buildTorso(item))).toBe('color,position,surface');
     }
   });
 
@@ -96,7 +96,7 @@ describe('vehicle class kits', () => {
   it('builds a chassis for every class and a kit for every class but the plain Phantom', () => {
     for (const v of VEHICLE_LIST) {
       const chassis = buildChassis(v);
-      expect(attrs(chassis)).toBe('color,position');
+      expect(attrs(chassis)).toBe('color,position,surface');
       expect(finite(chassis), v.id).toBe(true);
       const kit = buildKit(v.model.kit);
       if (v.id === DEFAULT_VEHICLE_ID) {
@@ -105,7 +105,7 @@ describe('vehicle class kits', () => {
       }
       let total = 0;
       for (const key of ['paint', 'trim', 'glow']) {
-        expect(attrs(kit[key]), `${v.id} ${key}`).toBe('color,position');
+        expect(attrs(kit[key]), `${v.id} ${key}`).toBe('color,position,surface');
         expect(finite(kit[key]), `${v.id} ${key}`).toBe(true);
         total += tris(kit[key]);
       }
@@ -128,7 +128,7 @@ describe('vehicle class kits', () => {
     expect(hover.id).toBe('hover-runner');
     for (const item of cosmeticsIn('wheels')) {
       const pod = buildHoverPod(item, hover.wheels.radius);
-      expect(attrs(pod.geometry)).toBe('color,position');
+      expect(attrs(pod.geometry)).toBe('color,position,surface');
       expect(finite(pod.geometry) && finite(pod.glow), item.id).toBe(true);
       expect(tris(pod.geometry) + tris(pod.glow), item.id).toBeLessThan(1500);
     }

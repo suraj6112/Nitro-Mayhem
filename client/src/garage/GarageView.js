@@ -18,6 +18,13 @@ const AUTO_TURN = 0.28; // rad/s when nobody drags
 const WRECK_CYCLE = 3.4;
 const TRAIL_CYCLE = 3.2;
 const BG = '#070a18';
+// The showroom's lights are close and bright: it is shown a little darker than the arenas
+// (their exposure is 1.25), with less bloom, deep blacks and the paint's full colour.
+const GARAGE_LOOK = {
+  exposure: 1.05,
+  bloom: 0.45,
+  grade: { contrast: 0.2, saturation: 1.1, lift: [0, 0, 0.006], gain: [1, 1, 1], vignette: 0.2 },
+};
 const THUMB_W = 192;
 const THUMB_H = 144;
 // Item cards in these categories show a small 3D render of the kart wearing the item
@@ -132,7 +139,7 @@ export class GarageView {
     scene.add(this.table);
     const deck = new THREE.Mesh(
       new THREE.CylinderGeometry(TABLE_RADIUS, TABLE_RADIUS + 0.12, TABLE_TOP, 48),
-      new THREE.MeshStandardMaterial({ color: '#1b2140', roughness: 0.35, metalness: 0.7, envMap: this.renderer.envMap, envMapIntensity: 0.6 }),
+      new THREE.MeshStandardMaterial({ color: '#1b2140', roughness: 0.35, metalness: 0.7, envMap: this.renderer.studioEnvMap, envMapIntensity: 0.6 }),
     );
     deck.position.y = TABLE_TOP / 2;
     deck.receiveShadow = true;
@@ -218,7 +225,7 @@ export class GarageView {
     this.cfg = cfg;
     this.model?.dispose();
     const paint = getCosmetic(full.paint);
-    this.model = createKartModel(this.cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
+    this.model = createKartModel(this.cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.studioEnvMap });
     this.paintColor = paint.color;
     const wc = this.cfg.wheels;
     const wheelBottom = wc.y - this.cfg.suspension.restLength * 0.6 - wc.radius;
@@ -353,7 +360,7 @@ export class GarageView {
     cam.position.set(Math.sin(0.35) * dist * 0.94, dist * 0.36 + 0.4, Math.cos(0.35) * dist * 0.94);
     cam.lookAt(0, 0.75, 0);
     cam.updateProjectionMatrix();
-    r.render(this.scene, cam);
+    r.render(this.scene, cam, GARAGE_LOOK);
   }
 
   // ------------------------------------------------------------ thumbnails
@@ -391,7 +398,7 @@ export class GarageView {
     if (this.renderer.contextLost) return null;
     if (!this.thumbScene) this.buildThumbs();
     const paint = getCosmetic(full.paint);
-    const model = createKartModel(cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.envMap });
+    const model = createKartModel(cfg, { paint: paint.color, finish: paint.finish, look: full, envMap: this.renderer.studioEnvMap });
     this.thumbScene.add(model.root);
     const cam = this.thumbCam;
     if (category === 'driver') {

@@ -1,12 +1,81 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { bake, colorize, transform } from '../../rendering/geometry.js';
 
 // Shape builders for the kart models. Every part ends up as plain triangles with a
-// position and a vertex colour, so parts of one material merge into one mesh.
+// position, a vertex colour and a surface (roughness, metalness), so parts of one
+// material merge into one mesh while rubber, carbon and chrome still look different.
 // Local frame: forward is -Z, right is +X, origin at the chassis centre.
 
 export { bake, colorize, transform };
+
+/** Roughness and metalness of the materials a kart is made of. */
+export const SURFACES = {
+  rubber: [0.92, 0],
+  carbon: [0.34, 0.2],
+  plastic: [0.58, 0.04],
+  paint: [0.45, 0.05],
+  chrome: [0.1, 1],
+  metal: [0.36, 0.85],
+  cast: [0.55, 0.75],
+  gold: [0.24, 1],
+  rust: [0.85, 0.3],
+  glass: [0.06, 0.1],
+};
+
+// Surfaces of the fixed colours the parts use; any other colour is judged by its look.
+const SURFACE_OF_COLOR = {
+  '#14161c': SURFACES.rubber, // tyre
+  '#1c1f28': SURFACES.rubber, // tread
+  '#6c7590': SURFACES.cast, // brake disc
+  '#0c1020': SURFACES.carbon,
+  '#151b30': SURFACES.plastic,
+  '#0b0e18': SURFACES.glass, // visors
+  '#b4bfd6': SURFACES.chrome,
+  '#2c3346': SURFACES.metal,
+  '#3a4256': SURFACES.metal,
+  '#4b505c': SURFACES.cast,
+  '#7a5236': SURFACES.rust,
+  '#9a7a3a': SURFACES.gold,
+  '#ffd75a': SURFACES.gold,
+};
+
+const probe = new THREE.Color();
+const hsl = {};
+
+/** Roughness and metalness for a part colour: grey and light reads as metal, saturated as paint. */
+export function surfaceFor(color) {
+  const key = typeof color === 'string' ? color.toLowerCase() : null;
+  if (key && SURFACE_OF_COLOR[key]) return SURFACE_OF_COLOR[key];
+  probe.set(color).getHSL(hsl);
+  if (hsl.s < 0.22 && hsl.l > 0.45) return SURFACES.chrome;
+  if (hsl.s < 0.25) return hsl.l < 0.12 ? SURFACES.carbon : SURFACES.metal;
+  return SURFACES.paint;
+}
+
+/** Sets a constant surface (roughness, metalness) on every vertex of a geometry. */
+export function withSurface(g, [roughness, metalness]) {
+  const n = g.attributes.position.count;
+  const data = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) {
+    data[i * 2] = roughness;
+    data[i * 2 + 1] = metalness;
+  }
+  g.setAttribute('surface', new THREE.BufferAttribute(data, 2));
+  return g;
+}
+
+/**
+ * Smooth normals where neighbouring faces meet at less than `angle` (curved bodies,
+ * tyres), hard edges elsewhere (box corners, panel breaks).
+ */
+export function creased(g, angle = Math.PI / 4.5) {
+  if (!g.attributes.position.count) {
+    g.setAttribute('normal', new THREE.Float32BufferAttribute([], 3));
+    return g;
+  }
+  return toCreasedNormals(g, angle);
+}
 
 /** Points around a rounded rectangle in the XY plane, counter-clockwise from the right. */
 function ringPoints(hw, bottom, top, round, seg) {
@@ -33,7 +102,7 @@ function ringPoints(hw, bottom, top, round, seg) {
  * { z, hw, bottom, top, round } with an optional x offset. The ends are capped.
  * `shade(y)` returns a 0..1 colour factor per vertex (for two-tone paint).
  */
-export function loft(sections, { seg = 3, x = 0, shade = null } = {}) {
+export function loft(sections, { seg = 4, x = 0, shade = null } = {}) {
   const rings = sections.map((s) => ringPoints(s.hw, s.bottom, s.top, s.round ?? 0.6, seg).map(([px, py]) => [px + x + (s.x ?? 0), py, s.z]));
   const n = rings[0].length;
   const pos = [];
@@ -137,13 +206,13 @@ export class PartList {
     this.list = [];
   }
 
-  add(g, color, intensity = 1) {
-    this.list.push(colorize(g, color, intensity));
+  add(g, color, intensity = 1, surface = surfaceFor(color)) {
+    this.list.push(withSurface(colorize(g, color, intensity), surface));
     return this;
   }
 
   paint(g) {
-    this.list.push(g.attributes.color && !g.attributes.normal ? g : colorize(g, '#ffffff'));
+    this.list.push(withSurface(g.attributes.color && !g.attributes.normal ? g : colorize(g, '#ffffff'), SURFACES.paint));
     return this;
   }
 
@@ -174,5 +243,6 @@ export function emptyGeometry() {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute([], 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute([], 3));
+  g.setAttribute('surface', new THREE.Float32BufferAttribute([], 2));
   return g;
 }

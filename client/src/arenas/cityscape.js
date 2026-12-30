@@ -152,7 +152,7 @@ export function createBillboards(halfSize, set = 'neon', poleColor = '#141a33') 
     holder.rotation.y = s.yaw;
     const screen = new THREE.Mesh(
       new THREE.PlaneGeometry(26, 13),
-      new THREE.MeshBasicMaterial({ map: billboardTexture(i, set), color: new THREE.Color(1.6, 1.6, 1.6), side: THREE.DoubleSide }),
+      new THREE.MeshBasicMaterial({ map: billboardTexture(i, set), color: new THREE.Color(1.2, 1.2, 1.2), side: THREE.DoubleSide }),
     );
     screen.position.y = 20;
     const frame = new THREE.Mesh(new THREE.BoxGeometry(27.4, 14.4, 0.6), poleMat);
@@ -169,7 +169,7 @@ export function createBillboards(halfSize, set = 'neon', poleColor = '#141a33') 
     holders.push(holder);
     group.add(holder);
   });
-  const tickerMat = new THREE.MeshBasicMaterial({ map: tickerTexture(set), color: new THREE.Color(1.5, 1.5, 1.5), side: THREE.DoubleSide });
+  const tickerMat = new THREE.MeshBasicMaterial({ map: tickerTexture(set), color: new THREE.Color(1.15, 1.15, 1.15), side: THREE.DoubleSide });
   group.add(new THREE.Mesh(merge(tickers), tickerMat));
   group.name = 'billboards';
   group.userData = { holders, spots, ticker: tickerMat };

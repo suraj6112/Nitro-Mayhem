@@ -12,6 +12,12 @@ import { Stadium } from './stadium.js';
 
 const ACCENTS = { cyan: '#19e3ff', orange: '#ff7a1a', magenta: '#ff2bd6', lime: '#b6ff3b', yellow: '#ffc21a' };
 
+// Neon Circuit's final colour grade: slightly cool shadows, gentle contrast, a little
+// less saturation than the raw neon, and a soft vignette.
+const NEON_GRADE = {
+  contrast: 0.2, saturation: 0.9, lift: [0.006, 0.01, 0.024], gain: [0.99, 1.0, 1.03], vignette: 0.22,
+};
+
 /**
  * Renders an arena from the same data the physics uses, and animates its
  * moving parts from simulation time. This class draws Neon Circuit; other arenas
@@ -27,16 +33,102 @@ export class ArenaView {
     this.time = 0;
     this.gates = new Map();
     this.movers = [];
+    this.gameRenderer = gameRenderer;
+    // Which capture of the renderer's environment map this arena has made (see refreshEnvironment).
+    this.envVersion = null;
+    // Materials with detail maps: { mat, maps(), roughness (without maps), scale (with maps), normal, ao }.
+    this.detailed = [];
+    // Materials that reflect the arena (not on presets without detail maps, to save the GPU).
+    this.reflective = [];
     this.build(gameRenderer);
+    gameRenderer.setGrade(this.grade());
+  }
+
+  /** The final colour grade for this arena. */
+  grade() {
+    return NEON_GRADE;
+  }
+
+  /** Where the environment probe sits: open floor, clear of the core tower. */
+  envProbe() {
+    return new THREE.Vector3(0, 8, 34);
+  }
+
+  /**
+   * Reflects the arena in `mat`: the renderer's environment map is a capture of this
+   * arena (made on its first frame).
+   */
+  reflect(mat, intensity) {
+    mat.envMap = this.gameRenderer.envMap;
+    mat.envMapIntensity = intensity;
+    this.reflective.push(mat);
+    return mat;
+  }
+
+  /**
+   * Gives `mat` normal, roughness and occlusion maps on presets with detail maps. Without
+   * them it keeps `roughness`; with them roughness comes from the map, times `scale`.
+   */
+  addDetail(mat, maps, { roughness = mat.roughness, scale = 1, normal = 1, ao = 1 } = {}) {
+    if (maps) this.detailed.push({ mat, maps, roughness, scale, normal, ao });
+    return mat;
+  }
+
+  applyDetail(preset) {
+    const envMap = preset.detailMaps ? this.gameRenderer.envMap : null;
+    for (const m of this.reflective) {
+      if (m.envMap !== envMap) m.needsUpdate = true;
+      m.envMap = envMap;
+    }
+    for (const d of this.detailed) {
+      const m = d.mat;
+      const maps = preset.detailMaps ? d.maps() : null;
+      const normalMap = maps?.normal ?? null;
+      // The baked cavity occlusion comes with screen-space AO (High): Medium saves the fetch.
+      const aoMap = preset.ao ? (maps?.orm ?? null) : null;
+      if (m.normalMap !== normalMap || m.aoMap !== aoMap) m.needsUpdate = true;
+      m.normalMap = normalMap;
+      m.roughnessMap = maps?.orm ?? null;
+      m.aoMap = aoMap;
+      m.normalScale.set(d.normal, d.normal);
+      m.aoMapIntensity = d.ao;
+      m.roughness = maps ? d.scale : d.roughness;
+    }
+    // Sharper floors at grazing angles where the GPU can afford it.
+    const seen = new Set();
+    for (const m of Object.values(this.mat)) {
+      for (const key of ['map', 'emissiveMap', 'normalMap', 'roughnessMap']) {
+        const t = m[key];
+        if (!t || seen.has(t) || t.anisotropy === preset.anisotropy) continue;
+        seen.add(t);
+        t.anisotropy = preset.anisotropy;
+        t.needsUpdate = true;
+      }
+    }
+  }
+
+  /**
+   * Small, busy lights (the crowd, stars, drones, beams) that would only add sparkle to
+   * reflections: left out of the environment capture.
+   */
+  envHide() {
+    const s = this.stadium;
+    return [s.crowd, s.searchlights.group, s.drones.group, this.stars].filter(Boolean);
+  }
+
+  /** Captures the arena into the environment map when it has none yet (or the GPU was reset). */
+  refreshEnvironment() {
+    const r = this.gameRenderer;
+    if (this.envVersion === r.envVersion) return;
+    this.envVersion = r.envVersion;
+    // Karts, effects and anything else outside the arena stay out of the reflections.
+    const hide = this.scene.children.filter((o) => o !== this.group).concat(this.envHide());
+    r.captureEnvironment(this.scene, this.envProbe(), hide);
   }
 
   build(gameRenderer) {
     const arena = this.arena;
     this.mat = this.createMaterials();
-    for (const key of ['panel', 'metal', 'hazard', 'crate']) {
-      this.mat[key].envMap = gameRenderer.envMap;
-      this.mat[key].envMapIntensity = 0.35;
-    }
     this.buildAtmosphere(gameRenderer);
     this.buildStatic();
     this.buildMarkings();
@@ -47,7 +139,8 @@ export class ArenaView {
     this.buildCoreTower();
 
     const half = arena.halfSize;
-    this.group.add(createSky(arena.theme), createStars(), createSkyline(half), createArches(half));
+    this.stars = createStars();
+    this.group.add(createSky(arena.theme), this.stars, createSkyline(half), createArches(half));
     this.billboards = createBillboards(half);
     this.group.add(this.billboards);
     this.stadium = new Stadium(arena, this.billboards.userData.spots);
@@ -56,6 +149,7 @@ export class ArenaView {
 
   setPreset(preset) {
     this.stadium.setPreset(preset);
+    this.applyDetail(preset);
   }
 
   /** Takes the arena out of the scene and frees its GPU memory (shared textures stay cached). */
@@ -94,28 +188,30 @@ export class ArenaView {
     const kicker = rampTextures('kicker');
     const hazard = hazardTextures();
     const crate = crateTextures();
-    return {
+    // A polished composite track that picks up the stadium's lights, brushed metal walls,
+    // grippy ramps. Roughness and metalness here are the values without detail maps.
+    const mats = {
       floor: new THREE.MeshStandardMaterial({
-        map: floor.map, emissiveMap: floor.emissive, emissive: ACCENTS.cyan, emissiveIntensity: 0.45, roughness: 0.5, metalness: 0.25,
+        map: floor.map, emissiveMap: floor.emissive, emissive: ACCENTS.cyan, emissiveIntensity: 0.32, roughness: 0.4, metalness: 0.12,
       }),
       platformTop: new THREE.MeshStandardMaterial({
-        color: '#b9c4ff', map: floor.map, emissiveMap: floor.emissive, emissive: ACCENTS.orange, emissiveIntensity: 0.5, roughness: 0.45, metalness: 0.3,
+        color: '#a9b3e0', map: floor.map, emissiveMap: floor.emissive, emissive: ACCENTS.orange, emissiveIntensity: 0.42, roughness: 0.45, metalness: 0.15,
       }),
       panel: new THREE.MeshStandardMaterial({
-        map: panel.map, emissiveMap: panel.emissive, emissive: '#ffffff', emissiveIntensity: 1.6, roughness: 0.5, metalness: 0.55,
+        map: panel.map, emissiveMap: panel.emissive, emissive: '#ffffff', emissiveIntensity: 1.6, roughness: 0.42, metalness: 0.7,
       }),
       ramp: new THREE.MeshStandardMaterial({
-        map: ramp.map, emissiveMap: ramp.emissive, emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.5, metalness: 0.3,
+        map: ramp.map, emissiveMap: ramp.emissive, emissive: '#ffffff', emissiveIntensity: 1.0, roughness: 0.65, metalness: 0.15,
       }),
       kicker: new THREE.MeshStandardMaterial({
-        map: kicker.map, emissiveMap: kicker.emissive, emissive: '#ffffff', emissiveIntensity: 1.4, roughness: 0.5, metalness: 0.3,
+        map: kicker.map, emissiveMap: kicker.emissive, emissive: '#ffffff', emissiveIntensity: 1.15, roughness: 0.65, metalness: 0.15,
       }),
-      metal: new THREE.MeshStandardMaterial({ color: '#1b2244', roughness: 0.4, metalness: 0.75 }),
+      metal: new THREE.MeshStandardMaterial({ color: '#232a48', roughness: 0.34, metalness: 0.85 }),
       hazard: new THREE.MeshStandardMaterial({
-        map: hazard.map, emissiveMap: hazard.emissive, emissive: '#ffffff', emissiveIntensity: 0.5, roughness: 0.45, metalness: 0.4,
+        map: hazard.map, emissiveMap: hazard.emissive, emissive: '#ffffff', emissiveIntensity: 0.4, roughness: 0.5, metalness: 0.3,
       }),
       crate: new THREE.MeshStandardMaterial({
-        map: crate.map, emissiveMap: crate.emissive, emissive: ACCENTS.cyan, emissiveIntensity: 2.2, roughness: 0.4, metalness: 0.4,
+        map: crate.map, emissiveMap: crate.emissive, emissive: ACCENTS.cyan, emissiveIntensity: 1.9, roughness: 0.45, metalness: 0.35,
       }),
       neon: new THREE.MeshBasicMaterial({ vertexColors: true }),
       pad: new THREE.MeshBasicMaterial({
@@ -131,17 +227,34 @@ export class ArenaView {
         depthWrite: false, side: THREE.DoubleSide,
       }),
     };
+    this.reflect(mats.floor, 1.0);
+    this.reflect(mats.platformTop, 0.8);
+    this.reflect(mats.panel, 0.9);
+    this.reflect(mats.ramp, 0.6);
+    this.reflect(mats.kicker, 0.6);
+    this.reflect(mats.metal, 1.0);
+    this.reflect(mats.hazard, 0.6);
+    this.reflect(mats.crate, 0.7);
+    this.addDetail(mats.floor, floor.detail, { roughness: 0.55, scale: 1, normal: 0.55, ao: 0.9 });
+    this.addDetail(mats.platformTop, floor.detail, { roughness: 0.55, scale: 1.12, normal: 0.7, ao: 0.9 });
+    this.addDetail(mats.panel, panel.detail, { scale: 1, normal: 0.9, ao: 1 });
+    this.addDetail(mats.ramp, ramp.detail, { scale: 1, normal: 0.8, ao: 0.8 });
+    this.addDetail(mats.kicker, kicker.detail, { scale: 1, normal: 0.8, ao: 0.8 });
+    this.addDetail(mats.hazard, hazard.detail, { scale: 1, normal: 0.5, ao: 0.5 });
+    this.addDetail(mats.crate, crate.detail, { scale: 1, normal: 0.8, ao: 0.8 });
+    return mats;
   }
 
   buildAtmosphere(gameRenderer) {
     const t = this.arena.theme;
     this.scene.background = new THREE.Color(t.fog);
-    this.scene.fog = new THREE.FogExp2(t.fog, t.fogDensity);
+    this.scene.fog = new THREE.FogExp2(t.fog, t.fogDensity * 1.1);
 
-    const hemi = new THREE.HemisphereLight('#7383ff', '#1c0f33', 1.15);
+    // Night sky above, the dark track below; the floodlight banks are the key light.
+    const hemi = new THREE.HemisphereLight('#6b78b4', '#18131f', 0.85);
     this.group.add(hemi);
 
-    const sun = new THREE.DirectionalLight('#c9d4ff', 1.7);
+    const sun = new THREE.DirectionalLight('#dde4ff', 2.2);
     sun.shadow.camera.left = -38;
     sun.shadow.camera.right = 38;
     sun.shadow.camera.top = 38;
@@ -150,7 +263,8 @@ export class ArenaView {
     sun.shadow.camera.far = 220;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
-    this.sunOffset = new THREE.Vector3(-45, 80, -30);
+    // Lower than straight overhead, so karts and walls throw shadows that show their shape.
+    this.sunOffset = new THREE.Vector3(-54, 68, -38);
     this.sun = sun;
     this.group.add(sun, sun.target);
     gameRenderer.addShadowLight(sun);
@@ -321,10 +435,15 @@ export class ArenaView {
         ctx.arc(px, py, radius * scale, 0, Math.PI * 2);
         ctx.stroke();
       };
-      // Track border following the chamfered walls
+      // Track border following the chamfered walls: red and white kerbs with an orange line inside.
       const b = arena.halfSize - 3.5;
       const c = 15;
-      line([[-b + c, -b], [b - c, -b], [b, -b + c], [b, b - c], [b - c, b], [-b + c, b], [-b, b - c], [-b, -b + c]], 'rgba(255,122,26,0.9)', 0.4);
+      const border = [[-b + c, -b], [b - c, -b], [b, -b + c], [b, b - c], [b - c, b], [-b + c, b], [-b, b - c], [-b, -b + c]];
+      line(border, 'rgba(226,232,246,0.82)', 1.1);
+      line(border, 'rgba(214,32,52,0.92)', 1.1, [2, 2]);
+      const bi = b - 1.1;
+      const ci = c - 0.45;
+      line([[-bi + ci, -bi], [bi - ci, -bi], [bi, -bi + ci], [bi, bi - ci], [bi - ci, bi], [-bi + ci, bi], [-bi, bi - ci], [-bi, -bi + ci]], 'rgba(255,122,26,0.9)', 0.22);
       // Lane guides through the north and south fields
       for (const lz of [-66, 66]) {
         line([[-70, lz - 6], [70, lz - 6]], 'rgba(25,227,255,0.45)', 0.25, [3, 3]);
@@ -370,8 +489,9 @@ export class ArenaView {
     });
     const g = new THREE.PlaneGeometry(half * 2, half * 2);
     g.rotateX(-Math.PI / 2);
+    // Unlit: the plane covers the whole floor, so lighting it would shade the floor twice.
     const mat = new THREE.MeshBasicMaterial({
-      map: tex, transparent: true, depthWrite: false, color: new THREE.Color(1.5, 1.5, 1.5),
+      map: tex, transparent: true, depthWrite: false, color: new THREE.Color(1.05, 1.05, 1.05),
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
     });
     const mesh = new THREE.Mesh(g, mat);
@@ -536,6 +656,7 @@ export class ArenaView {
 
   /** Pads, moving obstacles and gates: the parts every arena animates the same way. */
   updateCommon(dt, simTime, player) {
+    this.refreshEnvironment();
     const t = this.time;
     this.mat.pad.map.offset.y -= dt * 1.6;
     for (const m of this.movers) {
@@ -575,7 +696,7 @@ export class ArenaView {
 
     for (const holder of this.billboards.userData.holders) {
       const s = holder.userData.screen;
-      s.material.color.setScalar(1.45 + Math.sin(t * 7 + holder.position.x) * 0.08 + (Math.random() < 0.004 ? -0.8 : 0));
+      s.material.color.setScalar(1.12 + Math.sin(t * 7 + holder.position.x) * 0.06 + (Math.random() < 0.004 ? -0.8 : 0));
     }
     this.billboards.userData.ticker.map.offset.x += dt * 0.08;
     this.stadium.update(dt, t);

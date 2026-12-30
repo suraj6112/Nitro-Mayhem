@@ -2,9 +2,13 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { GRAPHICS_PRESETS } from '../config/graphics.js';
+import { AmbientOcclusionPass, FinishPass, NEUTRAL_GRADE } from './postfx.js';
+import { setQuality } from './quality.js';
+
+// Size of the environment cube the arena is captured into (and of its PMREM).
+const ENV_SIZE = 256;
 
 /** Owns the WebGL renderer, scene, camera, post-processing and resolution scaling. */
 export class GameRenderer {
@@ -12,8 +16,10 @@ export class GameRenderer {
     this.container = container;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', stencil: false });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    // AgX rolls bright colours off towards white like film does, so neon and lava read as
+    // light instead of flat, over-saturated colour.
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.toneMappingExposure = 1.25;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.className = 'game-canvas';
     container.appendChild(this.renderer.domElement);
@@ -23,9 +29,13 @@ export class GameRenderer {
     this.scene = new THREE.Scene();
     // Every scene this renderer draws (the arena, the garage), for GPU restores and preset changes.
     this.scenes = new Set([this.scene]);
-    // Soft studio reflections, applied per material (karts, metal) rather than to the whole scene,
-    // so floors stay dark while painted and metal surfaces still read at night.
-    this.envMap = this.createEnvMap();
+    // Reflections. `studioEnvMap` is a soft studio (the garage). `envMap` starts as the same
+    // studio and is replaced in place by a capture of the arena (captureEnvironment), so
+    // karts and arena surfaces reflect the stadium they are in. Both are applied per
+    // material, not to the whole scene.
+    this.createEnvMaps();
+    this.envVersion = 0;
+    this.grade = NEUTRAL_GRADE;
     this.camera = new THREE.PerspectiveCamera(68, 1, 0.1, 1200);
     this.shadowLights = [];
     this.renderScale = 1;
@@ -34,6 +44,8 @@ export class GameRenderer {
     this.frameEma = 1 / 60;
     this.composer = null;
     this.bloomPass = null;
+    this.aoPass = null;
+    this.finishPass = null;
 
     // GPU resets (driver crashes, mobile apps going to the background) lose the WebGL
     // context. three.js re-creates its state on restore and re-uploads geometry and
@@ -59,13 +71,39 @@ export class GameRenderer {
     this.resize();
   }
 
-  createEnvMap() {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
+  createEnvMaps() {
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
     const room = new RoomEnvironment();
-    const texture = pmrem.fromScene(room, 0.04).texture;
+    this.studioEnvMap = this.pmrem.fromScene(room, 0.04, 0.1, 100, { size: ENV_SIZE }).texture;
+    this.envTarget = this.pmrem.fromScene(room, 0.04, 0.1, 100, { size: ENV_SIZE });
+    this.envMap = this.envTarget.texture;
     room.dispose();
-    pmrem.dispose();
-    return texture;
+    this.envCube = null;
+  }
+
+  /**
+   * Renders `scene` from `position` into the arena environment map, in place: every
+   * material that already uses `envMap` sees the new reflections. Objects in `hide`
+   * (karts, effects) are left out of the capture.
+   */
+  captureEnvironment(scene, position, hide = []) {
+    if (this.contextLost) return;
+    if (!this.envCube) {
+      this.envCube = new THREE.WebGLCubeRenderTarget(ENV_SIZE, { type: THREE.HalfFloatType });
+    }
+    const cubeCamera = new THREE.CubeCamera(0.5, 1500, this.envCube);
+    cubeCamera.position.copy(position);
+    const shown = hide.filter((o) => o.visible);
+    for (const o of shown) o.visible = false;
+    cubeCamera.update(this.renderer, scene);
+    for (const o of shown) o.visible = true;
+    this.pmrem.fromCubemap(this.envCube.texture, this.envTarget);
+  }
+
+  /** The colour grade of the final pass (contrast, saturation, tints, vignette). */
+  setGrade(grade = NEUTRAL_GRADE) {
+    this.grade = grade;
+    this.finishPass?.setGrade(this.preset.grade ? grade : NEUTRAL_GRADE);
   }
 
   /**
@@ -81,14 +119,20 @@ export class GameRenderer {
   restoreGpuResources() {
     this.composer = null;
     this.bloomPass = null;
+    this.aoPass = null;
+    this.finishPass = null;
     this.buildComposer();
     for (const light of this.shadowLights) light.shadow.map = null;
 
-    const stale = this.envMap;
-    this.envMap = this.createEnvMap();
+    const staleStudio = this.studioEnvMap;
+    const staleArena = this.envMap;
+    this.createEnvMaps();
     this.forEachMaterial((m) => {
-      if (m.envMap === stale) m.envMap = this.envMap;
+      if (m.envMap === staleStudio) m.envMap = this.studioEnvMap;
+      else if (m.envMap === staleArena) m.envMap = this.envMap;
     });
+    // The arena captures its reflections again on its next frame.
+    this.envVersion += 1;
     this.resize();
   }
 
@@ -116,14 +160,14 @@ export class GameRenderer {
     const preset = GRAPHICS_PRESETS[id] || GRAPHICS_PRESETS.high;
     const shadowsChanged = this.preset && this.preset.shadows !== preset.shadows;
     this.preset = preset;
+    setQuality(preset);
     this.renderScale = 1;
     this.applyShadowSettings();
-    if (shadowsChanged) {
+    this.forEachMaterial((m) => {
       // Materials compile shadow support in, so they must rebuild when shadows toggle.
-      this.forEachMaterial((m) => {
-        m.needsUpdate = true;
-      });
-    }
+      if (shadowsChanged) m.needsUpdate = true;
+      m.userData.applyQuality?.(preset);
+    });
     this.buildComposer();
     this.resize();
   }
@@ -133,6 +177,8 @@ export class GameRenderer {
     this.renderer.shadowMap.enabled = p.shadows;
     for (const light of this.shadowLights) {
       light.castShadow = p.shadows;
+      // Wider soft edges where the map is sharp enough to afford them.
+      light.shadow.radius = p.shadowMapSize >= 2048 ? 2.2 : 1.4;
       if (p.shadows && light.shadow.mapSize.x !== p.shadowMapSize) {
         light.shadow.mapSize.set(p.shadowMapSize, p.shadowMapSize);
         light.shadow.map?.dispose();
@@ -148,17 +194,29 @@ export class GameRenderer {
       this.composer = null;
       this.bloomPass = null;
     }
+    this.aoPass = null;
+    this.finishPass = null;
     if (!this.preset.bloom) return;
+    const p = this.preset;
     const target = new THREE.WebGLRenderTarget(1, 1, {
       type: THREE.HalfFloatType,
-      samples: this.preset.msaaSamples,
+      samples: p.msaaSamples,
+      // Ambient occlusion reads the scene's depth.
+      depthTexture: p.ao ? new THREE.DepthTexture(1, 1) : null,
     });
     this.composer = new EffectComposer(this.renderer, target);
     this.renderPass = new RenderPass(this.scene, this.camera);
     this.composer.addPass(this.renderPass);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.62, 0.4, 0.9);
+    if (p.ao) {
+      this.aoPass = new AmbientOcclusionPass(this.camera, { resolutionScale: p.aoResolutionScale ?? 0.5 });
+      this.composer.addPass(this.aoPass);
+    }
+    // Only real light sources bloom: neon, lamps, lava, screens (values above 1).
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.48, 0.55, 1.0);
     this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    this.finishPass = new FinishPass();
+    this.finishPass.setGrade(p.grade ? this.grade : NEUTRAL_GRADE);
+    this.composer.addPass(this.finishPass);
   }
 
   resize() {
@@ -185,7 +243,9 @@ export class GameRenderer {
   /**
    * Lowers resolution when frames run long and restores it when there is headroom.
    * Far below target (under about 36 FPS, typically the first seconds of a busy match on a
-   * weak GPU) it steps down after 0.5 s instead of 1.5 s.
+   * weak GPU) it steps down after 0.5 s instead of 1.5 s. Ambient occlusion (High only) is
+   * the last thing given up, once the resolution is at its floor, and the first thing back
+   * once it is full again; the wide gap between the two keeps it from flickering on and off.
    */
   adaptResolution(frameDt) {
     if (!this.preset.dynamicResolution) return;
@@ -204,8 +264,14 @@ export class GameRenderer {
     if (this.slowTime > slowWindow && this.renderScale > this.preset.minRenderScale) {
       this.renderScale = Math.max(this.preset.minRenderScale, this.renderScale - 0.1);
       this.stepped();
+    } else if (this.slowTime > slowWindow && this.aoPass?.enabled) {
+      this.aoPass.enabled = false;
+      this.stepped();
     } else if (this.fastTime > 5 && this.renderScale < 1) {
       this.renderScale = Math.min(1, this.renderScale + 0.05);
+      this.stepped();
+    } else if (this.fastTime > 5 && this.aoPass && !this.aoPass.enabled) {
+      this.aoPass.enabled = true;
       this.stepped();
     }
   }
@@ -218,16 +284,29 @@ export class GameRenderer {
     this.resize();
   }
 
-  /** Draws a scene (the arena by default) through the post-processing chain. */
-  render(scene = this.scene, camera = this.camera) {
+  /**
+   * Draws a scene (the arena by default) through the post-processing chain. `look` can
+   * stand in for this frame only: { exposure, grade, bloom: strength factor } (the garage).
+   */
+  render(scene = this.scene, camera = this.camera, look = null) {
     this.renderer.info.reset();
+    const exposure = this.renderer.toneMappingExposure;
+    if (look?.exposure) this.renderer.toneMappingExposure = look.exposure;
     if (this.composer) {
+      const grade = this.grade;
+      const bloom = this.bloomPass.strength;
+      if (look?.grade) this.setGrade(look.grade);
+      if (look?.bloom !== undefined) this.bloomPass.strength = bloom * look.bloom;
       this.renderPass.scene = scene;
       this.renderPass.camera = camera;
+      if (this.aoPass) this.aoPass.camera = camera;
       this.composer.render();
+      if (look?.grade) this.setGrade(grade);
+      this.bloomPass.strength = bloom;
     } else {
       this.renderer.render(scene, camera);
     }
+    this.renderer.toneMappingExposure = exposure;
   }
 
   dispose() {
@@ -235,6 +314,10 @@ export class GameRenderer {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.composer?.dispose();
+    this.envCube?.dispose();
+    this.envTarget.dispose();
+    this.studioEnvMap.dispose();
+    this.pmrem.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

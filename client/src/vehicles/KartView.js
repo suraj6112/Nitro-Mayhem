@@ -245,6 +245,7 @@ export class KartView {
     }
     m.underglow.color.copy(glow).multiplyScalar(glowPulse);
     this.model.underglow.visible = grounded && !this.ghost;
+    this.model.contact.visible = grounded && !this.ghost;
 
     this.hitFlash = Math.max(0, this.hitFlash - dt * 6);
     m.paint.emissive.copy(this.paint).lerp(PROTECT_COLOR, this.hitFlash);

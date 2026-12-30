@@ -1,4 +1,10 @@
 // Graphics presets. Every value here is read by the renderer or the effects at runtime.
+//
+// ao: screen-space ambient occlusion (darkens creases and contact areas).
+// grade: the final colour grade (contrast, saturation, vignette, dithering); needs bloom's composer.
+// detailMaps: normal, roughness and occlusion maps on arena surfaces.
+// clearcoat: a lacquer layer on kart paint.
+// anisotropy: texture filtering at grazing angles (floors).
 
 export const GRAPHICS_PRESETS = Object.freeze({
   low: {
@@ -11,6 +17,11 @@ export const GRAPHICS_PRESETS = Object.freeze({
     shadowMapSize: 0,
     bloom: false,
     msaaSamples: 0,
+    ao: false,
+    grade: false,
+    detailMaps: false,
+    clearcoat: false,
+    anisotropy: 2,
     particleScale: 0.5,
     skidSegments: 240,
   },
@@ -25,6 +36,11 @@ export const GRAPHICS_PRESETS = Object.freeze({
     bloom: true,
     bloomResolutionScale: 0.5,
     msaaSamples: 2,
+    ao: false,
+    grade: true,
+    detailMaps: true,
+    clearcoat: true,
+    anisotropy: 4,
     particleScale: 0.8,
     skidSegments: 500,
   },
@@ -39,6 +55,12 @@ export const GRAPHICS_PRESETS = Object.freeze({
     bloom: true,
     bloomResolutionScale: 1,
     msaaSamples: 4,
+    ao: true,
+    aoResolutionScale: 0.5,
+    grade: true,
+    detailMaps: true,
+    clearcoat: true,
+    anisotropy: 8,
     particleScale: 1,
     skidSegments: 900,
   },

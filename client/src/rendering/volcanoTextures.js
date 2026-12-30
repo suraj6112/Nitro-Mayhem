@@ -1,147 +1,12 @@
 import * as THREE from 'three';
 import { math } from '@nitro/shared';
 import { cached, makeCanvas, speckle, toTexture } from './textures.js';
+import {
+  clamp01, crackPaths, detailMaps, hash2, noiseField, putField, smooth, strokePaths, worleyField, wrapped,
+} from './procedural.js';
 
 // Procedural textures for Volcano Core: basalt, steel, lava noise, crumbling tiles.
 // Everything tiles seamlessly: noise is periodic and strokes are drawn wrapped.
-
-const smooth = (t) => t * t * (3 - 2 * t);
-const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-
-/** Periodic value noise summed over octaves; returns a size*size field in [0, 1]. */
-function noiseField(size, seed, cellsList = [4, 8, 16, 32], stretch = [1, 1]) {
-  const rand = math.seededRandom(seed);
-  const out = new Float32Array(size * size);
-  let total = 0;
-  cellsList.forEach((cells, k) => {
-    const cx = Math.max(1, Math.round(cells * stretch[0]));
-    const cy = Math.max(1, Math.round(cells * stretch[1]));
-    const grid = Float32Array.from({ length: cx * cy }, () => rand());
-    const amp = 0.5 ** k;
-    total += amp;
-    for (let y = 0; y < size; y++) {
-      const fy = (y / size) * cy;
-      const y0 = Math.floor(fy);
-      const ty = smooth(fy - y0);
-      const r0 = (y0 % cy) * cx;
-      const r1 = ((y0 + 1) % cy) * cx;
-      for (let x = 0; x < size; x++) {
-        const fx = (x / size) * cx;
-        const x0 = Math.floor(fx);
-        const tx = smooth(fx - x0);
-        const c0 = x0 % cx;
-        const c1 = (x0 + 1) % cx;
-        const a = grid[r0 + c0] + (grid[r0 + c1] - grid[r0 + c0]) * tx;
-        const b = grid[r1 + c0] + (grid[r1 + c1] - grid[r1 + c0]) * tx;
-        out[y * size + x] += (a + (b - a) * ty) * amp;
-      }
-    }
-  });
-  for (let i = 0; i < out.length; i++) out[i] /= total;
-  return out;
-}
-
-/**
- * Periodic Worley (cell) noise: for each pixel the distances to the nearest two
- * feature points (in pixels) and the ids of their cells.
- */
-function worleyField(size, cells, seed) {
-  const rand = math.seededRandom(seed);
-  const step = size / cells;
-  const pts = Array.from({ length: cells * cells }, () => [rand() * step, rand() * step]);
-  const f1 = new Float32Array(size * size);
-  const f2 = new Float32Array(size * size);
-  const id1 = new Uint16Array(size * size);
-  const id2 = new Uint16Array(size * size);
-  for (let y = 0; y < size; y++) {
-    const gy = Math.floor(y / step);
-    for (let x = 0; x < size; x++) {
-      const gx = Math.floor(x / step);
-      let d1 = Infinity;
-      let d2 = Infinity;
-      let i1 = 0;
-      let i2 = 0;
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let ox = -1; ox <= 1; ox++) {
-          const cx = gx + ox;
-          const cy = gy + oy;
-          const id = ((cy + cells) % cells) * cells + ((cx + cells) % cells);
-          const [px, py] = pts[id];
-          const dx = cx * step + px - x;
-          const dy = cy * step + py - y;
-          const d = Math.sqrt(dx * dx + dy * dy);
-          if (d < d1) {
-            d2 = d1; i2 = i1; d1 = d; i1 = id;
-          } else if (d < d2) {
-            d2 = d; i2 = id;
-          }
-        }
-      }
-      const i = y * size + x;
-      f1[i] = d1; f2[i] = d2; id1[i] = i1; id2[i] = i2;
-    }
-  }
-  return { f1, f2, id1, id2, step };
-}
-
-const hash2 = (a, b) => {
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
-  const s = Math.sin(lo * 127.1 + hi * 311.7) * 43758.5453;
-  return s - Math.floor(s);
-};
-
-/** Calls draw(dx, dy) at the nine wrapped offsets, so strokes near an edge tile. */
-function wrapped(size, draw) {
-  for (const dy of [-size, 0, size]) for (const dx of [-size, 0, size]) draw(dx, dy);
-}
-
-/** Random branching crack polylines inside a size*size tile. */
-function crackPaths(size, rand, count, { steps = [10, 22], stride = [5, 11], branch = 0.12 } = {}) {
-  const paths = [];
-  const grow = (x, y, a, n, depth) => {
-    const pts = [[x, y]];
-    for (let i = 0; i < n; i++) {
-      a += (rand() - 0.5) * 1.1;
-      const s = stride[0] + rand() * (stride[1] - stride[0]);
-      x += Math.cos(a) * s;
-      y += Math.sin(a) * s;
-      pts.push([x, y]);
-      if (depth < 2 && rand() < branch) grow(x, y, a + (rand() < 0.5 ? 1 : -1) * (0.6 + rand() * 0.7), Math.floor(n * 0.5), depth + 1);
-    }
-    paths.push({ pts, width: depth === 0 ? 1 : 0.6 });
-  };
-  for (let i = 0; i < count; i++) {
-    grow(rand() * size, rand() * size, rand() * Math.PI * 2, Math.floor(steps[0] + rand() * (steps[1] - steps[0])), 0);
-  }
-  return paths;
-}
-
-function strokePaths(ctx, size, paths, style, width) {
-  ctx.strokeStyle = style;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (const p of paths) {
-    ctx.lineWidth = width * p.width;
-    wrapped(size, (dx, dy) => {
-      ctx.beginPath();
-      p.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x + dx, y + dy) : ctx.moveTo(x + dx, y + dy)));
-      ctx.stroke();
-    });
-  }
-}
-
-function putField(ctx, size, color) {
-  const img = ctx.createImageData(size, size);
-  for (let i = 0; i < size * size; i++) {
-    const [r, g, b] = color(i);
-    img.data[i * 4] = r;
-    img.data[i * 4 + 1] = g;
-    img.data[i * 4 + 2] = b;
-    img.data[i * 4 + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-}
 
 /** Basalt flagstones for the outer floor (8 m tile): dark plates, some seams and cracks glow. */
 export function basaltTextures() {
@@ -171,7 +36,12 @@ export function basaltTextures() {
     ectx.globalCompositeOperation = 'lighter';
     strokePaths(ectx, size, glowing, 'rgba(255, 70, 10, 0.25)', 6);
     strokePaths(ectx, size, glowing, 'rgba(255, 150, 50, 0.8)', 1.3);
-    return { map: toTexture(c, { anisotropy: 8 }), emissive: toTexture(e, { anisotropy: 8 }) };
+    const map = toTexture(c, { anisotropy: 8 });
+    return {
+      map,
+      emissive: toTexture(e, { anisotropy: 8 }),
+      detail: () => detailMaps('volcano-basalt', map, { strength: 3.4, roughness: [0.72, 0.97], variation: 0.08, occlusion: 0.8, seed: 301 }),
+    };
   });
 }
 
@@ -201,7 +71,12 @@ export function rockTextures() {
       const g = (1 - gap / 3) ** 2 * (0.5 + 0.5 * n[i]);
       return [255 * g, 84 * g, 16 * g];
     });
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps('volcano-rock', map, { strength: 3.2, roughness: [0.8, 0.98], variation: 0.06, occlusion: 0.8, seed: 311 }),
+    };
   });
 }
 
@@ -227,7 +102,12 @@ export function bankTextures() {
       const g = heat ** 2 * (0.45 + 0.55 * n[i]) * (n[i] > 0.42 ? 1 : 0.35);
       return [255 * g, 80 * g, 14 * g];
     });
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps('volcano-bank', map, { strength: 3, roughness: [0.78, 0.97], variation: 0.06, occlusion: 0.7, seed: 321 }),
+    };
   });
 }
 
@@ -303,7 +183,12 @@ export function steelFloorTextures() {
     ectx.strokeRect(1, 1, size - 2, size - 2);
     ectx.fillStyle = 'rgba(255, 170, 40, 0.95)';
     for (const [x, y] of [[0, 0], [size, 0], [0, size], [size, size]]) ectx.fillRect(x - 7, y - 7, 14, 14);
-    return { map: toTexture(c, { anisotropy: 8 }), emissive: toTexture(e, { anisotropy: 8 }) };
+    const map = toTexture(c, { anisotropy: 8 });
+    return {
+      map,
+      emissive: toTexture(e, { anisotropy: 8 }),
+      detail: () => detailMaps('volcano-steel-floor', map, { strength: 2.6, roughness: [0.36, 0.82], variation: 0.14, occlusion: 0.7, seed: 341 }),
+    };
   });
 }
 
@@ -339,7 +224,12 @@ export function steelPanelTextures() {
     ectx.fillRect(0, 0, size, size);
     ectx.fillStyle = 'rgba(255, 150, 30, 0.95)';
     for (let i = 0; i < 4; i++) ectx.fillRect(i * 64 + 24, 40, 16, 5);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps('volcano-steel-panel', map, { strength: 2.4, roughness: [0.4, 0.82], variation: 0.12, occlusion: 0.65, seed: 351 }),
+    };
   });
 }
 
@@ -381,7 +271,12 @@ export function volcanoRampTextures(kind = 'ramp') {
     }
     ctx.globalAlpha = 0.35;
     ctx.drawImage(e, 0, 0);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps(`volcano-ramp-${kind}`, map, { strength: 2, roughness: [0.5, 0.85], variation: 0.1, occlusion: 0.5, seed: 361 }),
+    };
   });
 }
 
@@ -415,7 +310,11 @@ export function paverTextures() {
       ctx.fillRect(Math.floor(rand() * 3) * 96 + (rand() < 0.5 ? 48 : 0), Math.floor(rand() * 4) * 64, 96, 64);
     }
     speckle(ctx, size, size, 600, rand, ['#5a463b', '#1a120f']);
-    return { map: toTexture(c) };
+    const map = toTexture(c);
+    return {
+      map,
+      detail: () => detailMaps('volcano-pavers', map, { strength: 2.8, roughness: [0.74, 0.96], variation: 0.08, occlusion: 0.75, seed: 371 }),
+    };
   });
 }
 

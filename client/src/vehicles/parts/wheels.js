@@ -14,7 +14,7 @@ function tyre(parts, r, width, deep) {
   const profile = [
     [r * 0.6, -hw], [r * 0.86, -hw], [r * 0.97, -hw * 0.78], [r, -hw * 0.4], [r, hw * 0.4], [r * 0.97, hw * 0.78], [r * 0.86, hw], [r * 0.6, hw],
   ].map(([px, py]) => new THREE.Vector2(px, py));
-  const lathe = new THREE.LatheGeometry(profile, 18);
+  const lathe = new THREE.LatheGeometry(profile, 20);
   lathe.rotateZ(Math.PI / 2);
   parts.add(lathe, TIRE);
   // Chunky tread blocks make the spin readable; deep tread staggers taller lugs.
@@ -102,18 +102,18 @@ export function buildWheel(item, radius, width) {
   const glow = new PartList();
   tyre(parts, r, width, item.tread === 'deep');
   // Rim dish, chrome lip, hub and brake disc are common to every style.
-  const dish = new THREE.CylinderGeometry(r * 0.6, r * 0.6, width * 0.7, 12);
+  const dish = new THREE.CylinderGeometry(r * 0.6, r * 0.6, width * 0.7, 14);
   dish.rotateZ(Math.PI / 2);
   parts.add(dish, item.rim);
-  const lip = new THREE.TorusGeometry(r * 0.6, 0.022, 4, 16);
+  const lip = new THREE.TorusGeometry(r * 0.6, 0.022, 4, 18);
   lip.rotateY(Math.PI / 2);
   lip.translate(width * 0.36, 0, 0);
   parts.add(lip, item.style === 'mesh' ? item.spokes : '#b4bfd6');
   (RIMS[item.style] ?? RIMS.spokes)(parts, glow, item, r, width);
-  const hub = new THREE.CylinderGeometry(r * 0.17, r * 0.2, width * 0.84, 6);
+  const hub = new THREE.CylinderGeometry(r * 0.17, r * 0.2, width * 0.84, 8);
   hub.rotateZ(Math.PI / 2);
   parts.add(hub, item.hub, 1.3);
-  const disc = new THREE.CylinderGeometry(r * 0.46, r * 0.46, 0.03, 14);
+  const disc = new THREE.CylinderGeometry(r * 0.46, r * 0.46, 0.03, 16);
   disc.rotateZ(Math.PI / 2);
   disc.translate(-width * 0.3, 0, 0);
   parts.add(disc, BRAKE);

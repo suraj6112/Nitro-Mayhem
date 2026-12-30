@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { math } from '@nitro/shared';
+import { detailMaps, noiseField, putField, wrapped } from './procedural.js';
 
 // Procedural canvas textures: the whole look is generated in code, so the game
 // ships no image files and has no third-party art.
@@ -35,77 +36,158 @@ export function speckle(ctx, w, h, count, rand, colors) {
   }
 }
 
-/** Arena floor tile covering 8 m: dark composite slabs with seams. Returns { map, emissive }. */
+/**
+ * Arena floor tile covering 8 m: polished dark composite slabs, four per tile, with
+ * mottling, aggregate, tyre scuffs, bevelled seams and corner bolts.
+ * Returns { map, emissive, detail() } (detail: normal and roughness maps, made on demand).
+ */
 export function floorTextures() {
   return cached('floor', () => {
-    const size = 512;
+    const size = 1024;
+    const half = size / 2;
     const rand = math.seededRandom(11);
+    const mottle = noiseField(size, 12, [3, 6, 12, 24, 48]);
+    const grain = noiseField(size, 13, [96, 192]);
+    const slabTone = [0, 1, 2, 3].map(() => 0.9 + rand() * 0.2);
     const [c, ctx] = makeCanvas(size, size);
-    ctx.fillStyle = '#0d1328';
-    ctx.fillRect(0, 0, size, size);
-    // Slight slab tone variation
-    for (let y = 0; y < 2; y++) {
-      for (let x = 0; x < 2; x++) {
-        ctx.fillStyle = `rgba(${20 + rand() * 10}, ${26 + rand() * 10}, ${54 + rand() * 14}, 0.5)`;
-        ctx.fillRect(x * 256 + 3, y * 256 + 3, 250, 250);
+    putField(ctx, size, (i) => {
+      const x = i % size;
+      const y = (i / size) | 0;
+      const k = (0.74 + mottle[i] * 0.42 + (grain[i] - 0.5) * 0.12) * slabTone[(x >= half ? 1 : 0) + (y >= half ? 2 : 0)];
+      return [17 * k, 22 * k, 38 * k];
+    });
+    // Aggregate flecks in the composite.
+    speckle(ctx, size, size, 9000, rand, ['#222b46', '#0b0f1d', '#283252', '#131a30']);
+    // Tyre scuffs: long, faint, curved strokes.
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 26; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const a = rand() * Math.PI * 2;
+      const len = 120 + rand() * 260;
+      const bend = (rand() - 0.5) * 160;
+      ctx.strokeStyle = `rgba(4, 6, 12, ${0.06 + rand() * 0.1})`;
+      ctx.lineWidth = 8 + rand() * 14;
+      wrapped(size, (dx, dy) => {
+        ctx.beginPath();
+        ctx.moveTo(x + dx, y + dy);
+        ctx.quadraticCurveTo(
+          x + dx + Math.cos(a) * len * 0.5 - Math.sin(a) * bend, y + dy + Math.sin(a) * len * 0.5 + Math.cos(a) * bend,
+          x + dx + Math.cos(a) * len, y + dy + Math.sin(a) * len,
+        );
+        ctx.stroke();
+      });
+    }
+    // Seams between slabs, with a lit bevel on one side.
+    const seam = (x0, y0, x1, y1) => {
+      ctx.strokeStyle = '#03050c';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = 'rgba(70, 86, 130, 0.35)';
+      ctx.lineWidth = 1.5;
+      const ox = y0 === y1 ? 0 : 5;
+      const oy = y0 === y1 ? 5 : 0;
+      ctx.beginPath(); ctx.moveTo(x0 + ox, y0 + oy); ctx.lineTo(x1 + ox, y1 + oy); ctx.stroke();
+    };
+    for (const p of [0, half, size]) {
+      seam(p, 0, p, size);
+      seam(0, p, size, p);
+    }
+    // Bolts at slab corners: a dark ring with a bright head.
+    for (const x of [24, half - 24, half + 24, size - 24]) {
+      for (const y of [24, half - 24, half + 24, size - 24]) {
+        ctx.fillStyle = '#05070f';
+        ctx.beginPath(); ctx.arc(x, y, 8, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#4a5578';
+        ctx.beginPath(); ctx.arc(x, y, 5.5, 0, Math.PI * 2); ctx.fill();
       }
     }
-    speckle(ctx, size, size, 2600, rand, ['#18203d', '#0a0f22', '#1d2647', '#0f1530']);
-    ctx.strokeStyle = '#050816';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(256, 0); ctx.lineTo(256, size);
-    ctx.moveTo(0, 256); ctx.lineTo(size, 256);
-    ctx.stroke();
-    ctx.strokeRect(0, 0, size, size);
-    // Bolts at slab corners
-    ctx.fillStyle = '#2a3560';
-    for (const x of [14, 242, 270, 498]) for (const y of [14, 242, 270, 498]) ctx.fillRect(x - 3, y - 3, 6, 6);
 
     const [e, ectx] = makeCanvas(size, size);
     ectx.fillStyle = '#000';
     ectx.fillRect(0, 0, size, size);
-    ectx.strokeStyle = 'rgba(25, 227, 255, 0.55)';
-    ectx.lineWidth = 2;
-    ectx.strokeRect(1, 1, size - 2, size - 2);
+    ectx.strokeStyle = 'rgba(25, 227, 255, 0.5)';
+    ectx.lineWidth = 3;
+    ectx.strokeRect(1.5, 1.5, size - 3, size - 3);
     ectx.fillStyle = 'rgba(25, 227, 255, 0.9)';
-    for (const [x, y] of [[0, 0], [size, 0], [0, size], [size, size]]) ectx.fillRect(x - 6, y - 6, 12, 12);
-    return { map: toTexture(c, { anisotropy: 8 }), emissive: toTexture(e, { anisotropy: 8 }) };
+    for (const [x, y] of [[0, 0], [size, 0], [0, size], [size, size]]) ectx.fillRect(x - 10, y - 10, 20, 20);
+    const map = toTexture(c, { anisotropy: 8 });
+    return {
+      map,
+      emissive: toTexture(e, { anisotropy: 8 }),
+      detail: () => detailMaps('floor', map, { strength: 1.4, roughness: [0.32, 0.85], variation: 0.12, occlusion: 0.7, seed: 11 }),
+    };
   });
 }
 
-/** Metal side panels for platforms and walls (4 m tile). */
+/** Metal side panels for platforms and walls (4 m tile): brushed plates, seams, rivets, vents. */
 export function panelTextures() {
   return cached('panel', () => {
-    const size = 256;
+    const size = 512;
     const rand = math.seededRandom(23);
+    // Brushing: fine streaks along the plates.
+    const brush = noiseField(size, 24, [8, 16, 32], [0.25, 6]);
+    const mottle = noiseField(size, 25, [2, 4, 8]);
     const [c, ctx] = makeCanvas(size, size);
-    const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0, '#1b2344');
-    grad.addColorStop(1, '#0d1226');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, size, size);
-    speckle(ctx, size, size, 700, rand, ['#222b52', '#10162e']);
-    ctx.strokeStyle = '#070b1a';
-    ctx.lineWidth = 3;
-    for (let i = 0; i <= 4; i++) {
-      ctx.beginPath();
-      ctx.moveTo(i * 64, 0); ctx.lineTo(i * 64, size);
-      ctx.stroke();
+    putField(ctx, size, (i) => {
+      const y = (i / size) | 0;
+      const fall = 1 - (y / size) * 0.38;
+      const k = (0.78 + brush[i] * 0.3 + mottle[i] * 0.2) * fall;
+      return [27 * k, 34 * k, 62 * k];
+    });
+    speckle(ctx, size, size, 1400, rand, ['#26305a', '#0f152c']);
+    // Plate seams with a highlight under each one.
+    const seamLine = (x0, y0, x1, y1) => {
+      ctx.strokeStyle = '#050813';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+      ctx.strokeStyle = 'rgba(90, 110, 170, 0.3)';
+      ctx.lineWidth = 1.5;
+      const vertical = x0 === x1;
+      ctx.beginPath(); ctx.moveTo(x0 + (vertical ? 3.5 : 0), y0 + (vertical ? 0 : 3.5)); ctx.lineTo(x1 + (vertical ? 3.5 : 0), y1 + (vertical ? 0 : 3.5)); ctx.stroke();
+    };
+    for (let i = 0; i <= 4; i++) seamLine(i * 128, 0, i * 128, size);
+    seamLine(0, 256, size, 256);
+    seamLine(0, 0, size, 0);
+    // Rivets along every plate edge.
+    for (let i = 0; i < 4; i++) {
+      for (const y of [14, 242, 270, 498]) {
+        for (const dx of [14, 64, 114]) {
+          ctx.fillStyle = '#060912';
+          ctx.beginPath(); ctx.arc(i * 128 + dx, y, 4.5, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = '#3d4a78';
+          ctx.beginPath(); ctx.arc(i * 128 + dx - 0.6, y - 0.6, 3, 0, Math.PI * 2); ctx.fill();
+        }
+      }
     }
-    ctx.beginPath();
-    ctx.moveTo(0, 128); ctx.lineTo(size, 128);
-    ctx.stroke();
     // Vents
-    ctx.fillStyle = '#080c1c';
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) ctx.fillRect(i * 64 + 14, 150 + j * 9, 36, 4);
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        ctx.fillStyle = '#04060e';
+        ctx.fillRect(i * 128 + 28, 300 + j * 18, 72, 8);
+        ctx.fillStyle = 'rgba(80, 100, 160, 0.25)';
+        ctx.fillRect(i * 128 + 28, 308 + j * 18, 72, 2);
+      }
+    }
 
     const [e, ectx] = makeCanvas(size, size);
     ectx.fillStyle = '#000';
     ectx.fillRect(0, 0, size, size);
     ectx.fillStyle = 'rgba(255, 122, 26, 0.9)';
-    for (let i = 0; i < 4; i++) ectx.fillRect(i * 64 + 26, 40, 12, 4);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    for (let i = 0; i < 4; i++) ectx.fillRect(i * 128 + 52, 80, 24, 7);
+    // Lamp housings behind the amber lights.
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = '#05070f';
+      ctx.fillRect(i * 128 + 46, 74, 36, 19);
+      ctx.fillStyle = '#7a4a20';
+      ctx.fillRect(i * 128 + 52, 80, 24, 7);
+    }
+    const map = toTexture(c, { anisotropy: 8 });
+    return {
+      map,
+      emissive: toTexture(e, { anisotropy: 8 }),
+      detail: () => detailMaps('panel', map, { strength: 2.6, roughness: [0.34, 0.75], variation: 0.1, occlusion: 0.65, seed: 23 }),
+    };
   });
 }
 
@@ -119,6 +201,13 @@ export function rampTextures(kind = 'ramp') {
     ctx.fillStyle = '#121933';
     ctx.fillRect(0, 0, w, h);
     speckle(ctx, w, h, 900, math.seededRandom(31), ['#1b2448', '#0b1024']);
+    // Anti-slip grip: a grid of raised studs.
+    for (let y = 6; y < h; y += 12) {
+      for (let x = 34 + ((y / 12) % 2) * 6; x < w - 34; x += 12) {
+        ctx.fillStyle = '#1f2a50';
+        ctx.beginPath(); ctx.arc(x, y, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
     // Hazard stripes on both edges
     for (const x0 of [0, w - 28]) {
       ctx.save();
@@ -147,7 +236,12 @@ export function rampTextures(kind = 'ramp') {
     }
     ctx.globalAlpha = 0.35;
     ctx.drawImage(e, 0, 0);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps(`ramp-${kind}`, map, { strength: 2, roughness: [0.55, 0.85], variation: 0.08, occlusion: 0.5, seed: 31 }),
+    };
   });
 }
 
@@ -196,7 +290,12 @@ export function hazardTextures() {
     ectx.globalCompositeOperation = 'multiply';
     ectx.fillStyle = '#5a2a00';
     ectx.fillRect(0, 0, size, size);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps('hazard', map, { strength: 0.6, roughness: [0.42, 0.7], variation: 0.12, occlusion: 0.3, seed: 41 }),
+    };
   });
 }
 
@@ -224,7 +323,12 @@ export function crateTextures() {
     ectx.strokeRect(20, 20, size - 40, size - 40);
     ctx.globalAlpha = 0.5;
     ctx.drawImage(e, 0, 0);
-    return { map: toTexture(c), emissive: toTexture(e) };
+    const map = toTexture(c);
+    return {
+      map,
+      emissive: toTexture(e),
+      detail: () => detailMaps('crate', map, { strength: 3, roughness: [0.4, 0.8], variation: 0.1, occlusion: 0.6, seed: 47 }),
+    };
   });
 }
 

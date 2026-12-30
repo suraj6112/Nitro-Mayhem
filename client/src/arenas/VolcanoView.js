@@ -18,6 +18,12 @@ const V = {
   lava: '#ff5a14', ember: '#ffb22a', orange: '#ff7a1a', yellow: '#ffd21a', red: '#ff3d1a', green: '#5dff8a', white: '#fff1d6',
 };
 
+// Volcano Core's final colour grade: warm, smoky shadows, firm contrast, highlights held
+// back a little so the lava stays the brightest thing on screen.
+const VOLCANO_GRADE = {
+  contrast: 0.24, saturation: 0.88, lift: [0.022, 0.01, 0.004], gain: [1.02, 0.985, 0.94], vignette: 0.26,
+};
+
 /** Multiplies a geometry's UVs, so a texture tiles in metres. */
 function scaleUv(g, su, sv) {
   const uv = g.attributes.uv;
@@ -335,13 +341,22 @@ function createEmbers(count, rand) {
  * on the horizon. Animated from simulation time so it matches the physics exactly.
  */
 export class VolcanoView extends ArenaView {
+  grade() {
+    return VOLCANO_GRADE;
+  }
+
+  envHide() {
+    return [...super.envHide(), this.embers, this.plumes];
+  }
+
+  /** Over the basalt outside the moat, so the lava and the Core both show in reflections. */
+  envProbe() {
+    return new THREE.Vector3(0, 8, 45);
+  }
+
   build(gameRenderer) {
     const arena = this.arena;
     this.mat = this.createMaterials();
-    for (const key of ['coreFloor', 'panel', 'metal', 'ramp', 'kicker']) {
-      this.mat[key].envMap = gameRenderer.envMap;
-      this.mat[key].envMapIntensity = 0.35;
-    }
     this.rand = math.seededRandom(arena.id.length * 977);
     this.buildAtmosphere(gameRenderer);
     this.buildStatic();
@@ -376,30 +391,33 @@ export class VolcanoView extends ArenaView {
     const panel = steelPanelTextures();
     const ramp = volcanoRampTextures('ramp');
     const kicker = volcanoRampTextures('kicker');
-    return {
+    const pavers = paverTextures();
+    // Rough volcanic stone with hot seams, sooty gunmetal, worn steel decks. Roughness and
+    // metalness here are the values without detail maps.
+    const mats = {
       floor: new THREE.MeshStandardMaterial({
-        map: basalt.map, emissiveMap: basalt.emissive, emissive: '#ffffff', emissiveIntensity: 0.75, roughness: 0.88, metalness: 0.05,
+        map: basalt.map, emissiveMap: basalt.emissive, emissive: '#ffffff', emissiveIntensity: 0.7, roughness: 0.88, metalness: 0.03,
       }),
       coreFloor: new THREE.MeshStandardMaterial({
-        map: steel.map, emissiveMap: steel.emissive, emissive: '#ffffff', emissiveIntensity: 1.1, roughness: 0.5, metalness: 0.55,
+        map: steel.map, emissiveMap: steel.emissive, emissive: '#ffffff', emissiveIntensity: 1.0, roughness: 0.48, metalness: 0.7,
       }),
       rock: new THREE.MeshStandardMaterial({
         map: rock.map, emissiveMap: rock.emissive, emissive: '#ffffff', emissiveIntensity: 1, roughness: 0.92, metalness: 0.02, flatShading: true,
       }),
       bank: new THREE.MeshStandardMaterial({
-        map: bank.map, emissiveMap: bank.emissive, emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.9, metalness: 0.02,
+        map: bank.map, emissiveMap: bank.emissive, emissive: '#ffffff', emissiveIntensity: 1.4, roughness: 0.9, metalness: 0.02,
       }),
       panel: new THREE.MeshStandardMaterial({
-        map: panel.map, emissiveMap: panel.emissive, emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.55, metalness: 0.6,
+        map: panel.map, emissiveMap: panel.emissive, emissive: '#ffffff', emissiveIntensity: 1.5, roughness: 0.5, metalness: 0.7,
       }),
       ramp: new THREE.MeshStandardMaterial({
-        map: ramp.map, emissiveMap: ramp.emissive, emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.5, metalness: 0.4,
+        map: ramp.map, emissiveMap: ramp.emissive, emissive: '#ffffff', emissiveIntensity: 1.0, roughness: 0.6, metalness: 0.45,
       }),
       kicker: new THREE.MeshStandardMaterial({
-        map: kicker.map, emissiveMap: kicker.emissive, emissive: '#ffffff', emissiveIntensity: 1.4, roughness: 0.5, metalness: 0.4,
+        map: kicker.map, emissiveMap: kicker.emissive, emissive: '#ffffff', emissiveIntensity: 1.15, roughness: 0.6, metalness: 0.45,
       }),
-      metal: new THREE.MeshStandardMaterial({ color: '#3a3d46', roughness: 0.45, metalness: 0.7 }),
-      bridge: new THREE.MeshStandardMaterial({ map: paverTextures().map, roughness: 0.85, metalness: 0.05 }),
+      metal: new THREE.MeshStandardMaterial({ color: '#3a3d46', roughness: 0.42, metalness: 0.8 }),
+      bridge: new THREE.MeshStandardMaterial({ map: pavers.map, roughness: 0.85, metalness: 0.03 }),
       stripes: new THREE.MeshStandardMaterial({
         map: warningStripeTexture(), emissiveMap: warningStripeTexture(), emissive: '#ffffff', emissiveIntensity: 0.25, roughness: 0.6, metalness: 0.3,
       }),
@@ -418,15 +436,34 @@ export class VolcanoView extends ArenaView {
         depthWrite: false, side: THREE.DoubleSide,
       }),
     };
+    this.reflect(mats.floor, 0.5);
+    this.reflect(mats.coreFloor, 1.0);
+    this.reflect(mats.rock, 0.35);
+    this.reflect(mats.bank, 0.35);
+    this.reflect(mats.panel, 0.9);
+    this.reflect(mats.ramp, 0.7);
+    this.reflect(mats.kicker, 0.7);
+    this.reflect(mats.metal, 1.0);
+    this.reflect(mats.bridge, 0.4);
+    this.addDetail(mats.floor, basalt.detail, { scale: 1, normal: 1, ao: 1 });
+    this.addDetail(mats.coreFloor, steel.detail, { scale: 1, normal: 0.8, ao: 0.9 });
+    this.addDetail(mats.rock, rock.detail, { scale: 1, normal: 1.1, ao: 1 });
+    this.addDetail(mats.bank, bank.detail, { scale: 1, normal: 1, ao: 1 });
+    this.addDetail(mats.panel, panel.detail, { scale: 1, normal: 0.9, ao: 1 });
+    this.addDetail(mats.ramp, ramp.detail, { scale: 1, normal: 0.8, ao: 0.8 });
+    this.addDetail(mats.kicker, kicker.detail, { scale: 1, normal: 0.8, ao: 0.8 });
+    this.addDetail(mats.bridge, pavers.detail, { scale: 1, normal: 1, ao: 1 });
+    return mats;
   }
 
   buildAtmosphere(gameRenderer) {
     const t = this.arena.theme;
     this.scene.background = new THREE.Color(t.fog);
-    this.scene.fog = new THREE.FogExp2(t.fog, t.fogDensity);
-    // Warm light from a smoky sky; from below, the glow of the lava.
-    this.group.add(new THREE.HemisphereLight('#e0b8a0', '#b8400f', 0.9));
-    const sun = new THREE.DirectionalLight('#ffd6a8', 1.7);
+    this.scene.fog = new THREE.FogExp2(t.fog, t.fogDensity * 1.15);
+    // Smoke-filtered light from above; from below, the glow of the lava.
+    this.group.add(new THREE.HemisphereLight('#a8826e', '#9a3a12', 0.85));
+    // A low, warm key through the smoke, like a sun setting behind the caldera rim.
+    const sun = new THREE.DirectionalLight('#ffc993', 2.1);
     sun.shadow.camera.left = -38;
     sun.shadow.camera.right = 38;
     sun.shadow.camera.top = 38;
@@ -435,7 +472,7 @@ export class VolcanoView extends ArenaView {
     sun.shadow.camera.far = 220;
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.03;
-    this.sunOffset = new THREE.Vector3(48, 78, -36);
+    this.sunOffset = new THREE.Vector3(56, 60, -42);
     this.sun = sun;
     this.group.add(sun, sun.target);
     gameRenderer.addShadowLight(sun);
@@ -1281,7 +1318,7 @@ totalEmissiveRadiance *= vColor.r;
 
     for (const holder of this.billboards.userData.holders) {
       const s = holder.userData.screen;
-      s.material.color.setScalar(1.45 + Math.sin(t * 7 + holder.position.x) * 0.08 + (Math.random() < 0.004 ? -0.8 : 0));
+      s.material.color.setScalar(1.12 + Math.sin(t * 7 + holder.position.x) * 0.06 + (Math.random() < 0.004 ? -0.8 : 0));
     }
     this.billboards.userData.ticker.map.offset.x += dt * 0.08;
     this.stadium.update(dt, t);
