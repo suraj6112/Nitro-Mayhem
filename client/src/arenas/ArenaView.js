@@ -84,12 +84,10 @@ export class ArenaView {
       const m = d.mat;
       const maps = preset.detailMaps ? d.maps() : null;
       const normalMap = maps?.normal ?? null;
-      // The baked cavity occlusion comes with screen-space AO (High): Medium saves the fetch.
-      const aoMap = preset.ao ? (maps?.orm ?? null) : null;
-      if (m.normalMap !== normalMap || m.aoMap !== aoMap) m.needsUpdate = true;
+      if (m.normalMap !== normalMap) m.needsUpdate = true;
       m.normalMap = normalMap;
       m.roughnessMap = maps?.orm ?? null;
-      m.aoMap = aoMap;
+      m.aoMap = maps?.orm ?? null;
       m.normalScale.set(d.normal, d.normal);
       m.aoMapIntensity = d.ao;
       m.roughness = maps ? d.scale : d.roughness;

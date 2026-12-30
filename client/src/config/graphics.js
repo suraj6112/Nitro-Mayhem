@@ -2,7 +2,8 @@
 //
 // ao: screen-space ambient occlusion (darkens creases and contact areas).
 // grade: the final colour grade (contrast, saturation, vignette, dithering); needs bloom's composer.
-// detailMaps: normal, roughness and occlusion maps on arena surfaces.
+// detailMaps: normal, roughness and occlusion maps on arena surfaces, and their reflections
+// of the arena (High only: they cost Medium about a fifth of its frame rate on weak GPUs).
 // clearcoat: a lacquer layer on kart paint.
 // anisotropy: texture filtering at grazing angles (floors).
 
@@ -38,7 +39,7 @@ export const GRAPHICS_PRESETS = Object.freeze({
     msaaSamples: 2,
     ao: false,
     grade: true,
-    detailMaps: true,
+    detailMaps: false,
     clearcoat: true,
     anisotropy: 4,
     particleScale: 0.8,
